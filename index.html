@@ -18,9 +18,42 @@ button{font:inherit}
 
 /* gallery */
 .wrap{max-width:1240px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,14px)}
-header h1{font-size:clamp(32px,5vw,52px)}
-header p{margin:6px 0 0;color:var(--mute);max-width:60ch}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:18px;margin-top:28px}
+.hero .wrap{padding-bottom:8px}
+.hero h1{font-size:clamp(34px,5.5vw,56px)}
+.hero p{margin:6px 0 0;color:var(--mute);max-width:60ch}
+.hero .stat{font-size:14px;font-weight:600;margin-top:10px}
+.hero .stat:empty{display:none}
+main.wrap{padding-top:8px}
+/* album view: a dark band, so opening an album feels like stepping inside it */
+[data-view=album] .hero{background:var(--stage);color:#ecebf2}
+[data-view=album] .hero .wrap{padding-top:clamp(16px,3vw,32px);padding-bottom:clamp(22px,3.5vw,40px)}
+[data-view=album] .hero p{color:#b9b6c4}
+[data-view=album] .hero .stat{color:#ffb3ad}
+[data-view=album] .crumb{color:#b9b6c4}
+[data-view=album] .crumb:hover{color:#fff}
+[data-view=album] main.wrap{padding-top:clamp(20px,3vw,32px)}
+[data-view=home] #grid,[data-view=album] #shelves{display:none}
+
+/* home: one shelf per album, a row of samples */
+.shelf{padding:26px 0 30px;border-top:1px solid var(--line)}
+.shelf:first-child{border-top:0;padding-top:14px}
+.shead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;margin-bottom:14px}
+.shead a.t{color:inherit;text-decoration:none}
+.shead a.t:hover h2{color:var(--acc)}
+.shead h2{font-size:clamp(24px,3vw,30px);transition:color .15s}
+.shead p{margin:4px 0 0;color:var(--mute);max-width:62ch;font-size:15px}
+.more{display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:15px;color:var(--acc);text-decoration:none;white-space:nowrap}
+.more:hover{text-decoration:underline}
+.strip{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:6px;scrollbar-width:thin}
+.strip.over{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent)}
+.strip.over.end{-webkit-mask-image:none;mask-image:none}
+.tile{flex:none;height:clamp(130px,16vw,170px);background:var(--stage);border-radius:10px;overflow:hidden;scroll-snap-align:start;display:grid;place-items:center;border:1px solid transparent;transition:border-color .15s,transform .15s}
+.tile:hover{border-color:var(--acc);transform:translateY(-2px)}
+.tile img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated;padding:8px}
+.tile.rest{aspect-ratio:3/4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#ecebf2;text-decoration:none;font-weight:600;font-size:15px;text-align:center;padding:10px;background:#24222d}
+.tile.rest span{display:block;font-family:"Pixelify Sans",Inter,sans-serif;font-size:28px}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:18px}
 .card{display:block;text-decoration:none;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;transition:transform .15s,border-color .15s}
 .card:hover{transform:translateY(-2px);border-color:var(--acc)}
 .thumb{aspect-ratio:4/3;background:var(--stage);display:grid;place-items:center;overflow:hidden}
@@ -67,11 +100,15 @@ header p{margin:6px 0 0;color:var(--mute);max-width:60ch}
 @media(max-width:620px){.bar input,.sep{display:none}.bar button{width:40px}.ttl h2{font-size:17px}}
 </style></head><body>
 
-<div class="wrap">
-  <header><a class="crumb" id="crumb" href="#" hidden>← All albums</a><h1 id="pageTitle">Pixel art</h1><p id="pageSub"></p></header>
+<header class="hero"><div class="wrap">
+  <a class="crumb" id="crumb" href="#" hidden>← Pixel art</a>
+  <h1 id="pageTitle">Pixel art</h1><p id="pageSub"></p><p class="stat" id="pageStat"></p>
+</div></header>
+<main class="wrap">
+  <div id="shelves"></div>
   <div class="grid" id="grid"></div>
   <div class="msg" id="gmsg" hidden></div>
-</div>
+</main>
 
 <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-labelledby="vTitle">
   <div class="stage" id="stage" tabindex="0" aria-label="Zoomable image. Plus and minus zoom, arrow keys pan, 0 fits, G toggles the grid, Escape goes back.">
@@ -124,19 +161,43 @@ function card(href,imgSrc,alt,title,lines,count){
   a.addEventListener('click',e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();nav(href)});
   return a;
 }
-function setHeader(title,sub,crumb){
-  $('pageTitle').textContent=title;$('pageSub').textContent=sub||'';$('crumb').hidden=!crumb;
+const plural=n=>n+(n===1?' piece':' pieces');
+function setHeader(view,title,sub,stat,crumb){
+  document.body.dataset.view=view;
+  $('pageTitle').textContent=title;$('pageSub').textContent=sub||'';$('pageStat').textContent=stat||'';$('crumb').hidden=!crumb;
   document.title=title===siteTitle?siteTitle:title+' · '+siteTitle;
 }
+const SHELF=6;
 function renderAlbums(){
-  album=null;setHeader(siteTitle,data.description,false);gridEl.textContent='';
+  album=null;
+  const total=data.albums.reduce((n,a)=>n+a.art.length,0);
+  setHeader('home',siteTitle,data.description,data.albums.length+' albums · '+plural(total),false);
+  const box=$('shelves');box.textContent='';
   for(const a of data.albums){
-    const n=a.art.length;
-    gridEl.append(card('#'+encodeURIComponent(a.id),a.cover,a.title,a.title,[['d',a.description],[null,'Updated '+fmtDate(a.updated)]],n+(n===1?' piece':' pieces')));
+    const href='#'+encodeURIComponent(a.id),sec=el('section','shelf'),head=el('div','shead'),txt=el('div');
+    const t=el('a','t');t.href=href;const h=el('h2',null,a.title);h.append(el('span','count',plural(a.art.length)));t.append(h);txt.append(t);
+    if(a.description)txt.append(el('p',null,a.description));
+    const more=el('a','more','View album →');more.href=href;
+    head.append(txt,more);
+    const strip=el('div','strip');
+    const over=a.art.length>SHELF,show=over?a.art.slice(0,SHELF-1):a.art;
+    for(const p of show){
+      const tl=el('a','tile');tl.href=href+'/'+encodeURIComponent(p.id);tl.title=p.title;
+      const r=p.width&&p.height?Math.min(2.2,Math.max(.6,p.width/p.height)):4/3;tl.style.aspectRatio=r;
+      const img=el('img');img.src=p.thumb||p.file;img.alt=p.title;img.loading='lazy';img.decoding='async';tl.append(img);strip.append(tl);
+    }
+    if(over){const r=el('a','tile rest');r.href=href;const b=el('span',null,'+'+(a.art.length-show.length));r.append(b,'more');strip.append(r)}
+    for(const l of [t,more,...strip.children])l.addEventListener('click',e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();nav(l.getAttribute('href'))});
+    strip.addEventListener('scroll',()=>fade(strip),{passive:true});
+    sec.append(head,strip);box.append(sec);fade(strip);
   }
 }
+function fade(s){s.classList.toggle('over',s.scrollWidth>s.clientWidth+2);s.classList.toggle('end',s.scrollLeft+s.clientWidth>=s.scrollWidth-4)}
+addEventListener('resize',()=>document.querySelectorAll('.strip').forEach(fade));
 function renderAlbum(a){
-  album=a;setHeader(a.title,a.description,data.albums.length>1);gridEl.textContent='';
+  album=a;
+  setHeader('album',a.title,a.description,plural(a.art.length)+' · updated '+fmtDate(a.updated),data.albums.length>1);
+  gridEl.textContent='';
   for(const p of a.art){
     const dims=p.width?p.width.toLocaleString()+'×'+p.height.toLocaleString():'';
     gridEl.append(card('#'+encodeURIComponent(a.id)+'/'+encodeURIComponent(p.id),p.thumb||p.file,p.title,p.title,[[null,[dims,fmtDate(p.date)].filter(Boolean).join(' · ')]]));
@@ -153,7 +214,8 @@ async function loadGallery(){
   }
   siteTitle=data.title||siteTitle;
   data.albums=(Array.isArray(data.albums)?data.albums:[]).filter(a=>a&&a.id&&Array.isArray(a.art)&&a.art.length);
-  if(!data.albums.length){setHeader(siteTitle,data.description,false);showMsg('No art yet. Add a folder inside <code>art/</code> and put PNGs in it.');return}
+  $('crumb').textContent='← '+siteTitle;
+  if(!data.albums.length){setHeader('home',siteTitle,data.description,'',false);showMsg('No art yet. Add a folder inside <code>art/</code> and put PNGs in it.');return}
   route();
 }
 function route(){
