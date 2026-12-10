@@ -1,0 +1,3 @@
+Title: Islands
+Description: Generated island maps with tiny villages to find. Samples to replace with your own work.
+Order: 1
