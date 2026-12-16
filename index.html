@@ -946,7 +946,8 @@ function playColumn(t,G,c,dir,sixteenth,mood){
   const okNote=m=>{const sig=(M.tension||[]).includes(((m-M.root)%12+12)%12);return![...played].some(p=>rub(m,p))&&(sig||!under.some(p=>rub(m,p)))};
   // 2. articulation from how broken up the column is
   const frag=Math.min(1,(R.segs-1)/5);                                  // 0 = one solid run, 1 = six or more pieces
-  const plucked=frag>.35,tall=R.longest>=R.span*.4;
+  const plucked=frag>.35,tall=R.longest>=R.span*.3;
+  const power=1+1.2*Math.max(0,Math.min(1,(R.longest/R.span-.15)/.6));   // tall solid lines: a big, full chord
   // 3. strike what changed; what carries on is held
   const strike=[],pan=sweepPan(c,G);
   for(const[i,B]of R.bands){
@@ -956,7 +957,7 @@ function playColumn(t,G,c,dir,sixteenth,mood){
     const m=pitch(i,B),h=holds.get(i);       // carried on: hold it
     if(h&&h.midi===m){moveHold(h,t,pan);continue}
     if(h)endHold(i,t);
-    if(holds.size<MAXNOTES&&okNote(m)){played.add(m);const tn=tone(B.rgb);startHold(t,i,m,(.065+.025*B.fill)/Math.sqrt(Math.max(1,R.bands.size/2)),pan,tn.val)}
+    if(holds.size<MAXNOTES&&okNote(m)){played.add(m);const tn=tone(B.rgb);startHold(t,i,m,(.065+.025*B.fill)*power/Math.sqrt(Math.max(1,R.bands.size/2)),pan,tn.val)}
   }
   for(const i of[...holds.keys()])if(!R.bands.has(i))endHold(i,t);   // bands that ended let go
   prevBands=R.bands;
@@ -968,24 +969,25 @@ function playColumn(t,G,c,dir,sixteenth,mood){
   const ring=plucked?Math.max(.18,Math.min(.6,stepDur*2.5)):Math.min(3.2,Math.max(.6,stepDur*6));
   pick.forEach(([i,B,acc],k)=>{
     const m=pitch(i,B);if(!okNote(m))return;played.add(m);
-    const tn=tone(B.rgb),vol=(.055+.02*B.fill)*soft*acc,at=t+k*gap;
+    const tn=tone(B.rgb),vol=(.055+.02*B.fill)*soft*acc*power,at=plucked?t+k*gap:t+jitter(c,i)*.006;   // solid columns: one chord, struck together
     if(plucked)tine(at,m+12,ring,vol*1.1,pan,Math.max(.5,tn.sat),Math.max(.5,tn.val));
-    else bar(at,m,ring,vol*1.3,pan,tn.sat,tn.val,tall&&k===0);
+    else bar(at,m,ring,vol*1.3,pan,tn.sat,tn.val,tall&&k===0,power>1.3);
     barEnds.set(i,t+ring*.85);
   });
 }
 /* a fuller, softer note for solid runs: round body, gentle attack, the octave below for tall bars */
-function bar(t,midi,len,vol,pan,sat,val,tall){vol*=1.5;
+function bar(t,midi,len,vol,pan,sat,val,tall,full){vol*=1.5;const atk=full?.09:.03;
   const MD=MOODS[$('snd-mood').value];len*=MD.ring||1;
   const f=hz(midi),out=ac.createGain(),p=ac.createStereoPanner?ac.createStereoPanner():null,lp=ac.createBiquadFilter();
   lp.type='lowpass';lp.frequency.value=Math.min(5000,f*(3+val*3));
   if(p){p.pan.value=pan;out.connect(p);p.connect(filt)}else out.connect(filt);lp.connect(out);
   const voice=(freq,amp,type)=>{const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=freq;
-    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*amp,t+.03);g.gain.setTargetAtTime(0,t+.03,len/3.5);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*amp,t+atk);g.gain.setTargetAtTime(0,t+atk,len/3.5);
     o.connect(g);g.connect(lp);o.start(t);o.stop(t+len*1.6)};
   voice(f,1,'sine');voice(f*1.003,.6,'triangle');
   if(MD.waver){const l=ac.createOscillator(),lg=ac.createGain();l.frequency.value=4.2;lg.gain.value=f*.005;l.connect(lg);lg.connect(lp.frequency);l.start(t);l.stop(t+len*1.6)}
   if(tall)voice(f/2,.7,'sine');
+  if(full){voice(f*.9965,.16,'sawtooth');voice(f*1.0035,.16,'sawtooth');lp.frequency.value=Math.min(lp.frequency.value,f*2.2)}   // tall chords: a warm, thick pad body
   if(sat>.5)voice(f*2,.18,'sine');
 }
 /* music-box tine: a pure tone with a bright, slightly metallic strike that falls away fast */

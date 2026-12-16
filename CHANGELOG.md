@@ -14,6 +14,7 @@ The current version is in `VERSION` and shows at the bottom of the viewer's ⚙ 
   - a column broken into many short pieces is plucked and strummed; one or two solid runs ring warm
   - only what changed from the last column is struck; anything that carries on, like a horizontal line, is held as one long note
   - empty background is silent
+  - tall solid lines play as one big, full chord: struck together, swelling in, with the octave below and a warm pad body
 - The light is exactly the column being read, drawn as crisp art pixels, and timed from the audio clock so it matches what you hear.
 - The sweep holds its place while you pan or zoom, then moves to the new view once it settles.
 - New moods: Moody is now Phrygian dominant, and Dark (Phrygian, minor) is added. Each mood has its own undertones.
