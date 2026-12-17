@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Sweep lab</title>
+<style>
+:root{--bg:#0f0e13;--panel:rgba(22,21,28,.95);--line:rgba(255,255,255,.1);--text:#ecebf0;--dim:#9a98a6;--acc:#ff6b5e;--hold:#7fb8ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,select,input{font:inherit;color:inherit}
+button{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer;min-height:38px}
+button:hover{background:rgba(255,255,255,.1)}
+button[aria-pressed="true"]{background:rgba(255,107,94,.2);border-color:rgba(255,107,94,.5);color:#ffc2bc}
+select{background:#1c1b23;border:1px solid var(--line);border-radius:10px;padding:7px 8px;min-height:38px}
+#view{position:fixed;left:0;right:0;top:0;touch-action:none;cursor:grab;display:block}
+#log{position:fixed;left:10px;right:10px;top:10px;pointer-events:none;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:#d8d6e0;text-shadow:0 1px 2px #000}
+#log b{color:#fff}#log .s{color:#ffb3ab}#log .h{color:#b3d4ff}#log .r{color:#8f8d99}
+#roll{position:fixed;left:0;right:0;display:block;border-top:1px solid var(--line);background:#121118}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+#bar label{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px}
+#bar input[type=range]{width:120px;accent-color:var(--acc)}
+#bar .grow{flex:1}
+#bar .v{color:var(--text);min-width:52px;font-variant-numeric:tabular-nums}
+#play{min-width:84px;font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="log"></div>
+<canvas id="roll"></canvas>
+<nav id="bar">
+  <button id="play" aria-pressed="false">▶ Play</button>
+  <button id="step" title="Read one column (space)">Step ▸</button>
+  <label>Speed <input type="range" id="spd" min="0" max="1000" value="450"><span class="v" id="spdv"></span></label>
+  <label>Notes <select id="env"><option value="sustain">Sustain while held</option><option value="pluck">Pluck (music box)</option></select></label>
+  <label><input type="checkbox" id="restrike" checked> Restrike on change</label>
+  <label title="Hue picks the instrument, saturation the richness, brightness the loudness and sparkle"><input type="checkbox" id="color" checked> Color → tone</label>
+  <label>Column <select id="strum"><option value="strum" selected>Strum, down then up</option><option value="strumall">Strum every pixel</option><option value="chord">All at once</option></select></label>
+  <label>Voice <select id="voice"><option value="ambient" selected>Ambient</option><option value="instr">Instruments</option></select></label>
+  <label title="Undertone drone, color hums, reverb, echo and stereo, as in the original sketch"><input type="checkbox" id="atmo" checked> Atmosphere</label>
+  <label title="Overtone reverb: each note leaves a soft halo one and two octaves up in a long reverb (with Atmosphere on)"><input type="checkbox" id="shim" checked> Shimmer</label>
+  <label>Pitch <select id="pmap"><option value="rows" selected>Every row its own note</option><option value="bands">Bands (merge rows)</option></select></label>
+  <label id="maxbl" hidden>Max bands <select id="maxb"><option>8</option><option>12</option><option selected>16</option><option>24</option></select></label>
+  <span class="grow"></span>
+  <button id="fit">Fit</button><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button>
+</nav>
+<script>
+const $=id=>document.getElementById(id);
+/* ======================================================================
+   SWEEP LAB
+   A ground-up test of turning the pixels on screen into notes, with no
+   undertones, reverb or effects in the way.
+
+   The model is a piano roll read straight off the screen:
+   - Rows are pitches, top = highest. With "Every row its own note" (the
+     default) each visible row has its own pitch, so a step to a new row always
+     changes the tone. The scale gets finer as more rows show: up to 25 rows,
+     the five-note scale; up to 60, semitones; beyond that, fractions of a
+     semitone over five octaves. With "Bands", rows merge into up to "Max
+     bands" bands instead.
+   - The read head takes one art column per step. A band with any lit pixel
+     in that column is a note: it starts when the band lights, holds while it
+     stays lit, and stops when it goes dark. With "Restrike on change", a band
+     whose pixels moved (a checker flip, a diagonal stepping) is struck again.
+   - Everything the audio does is shown: note names down the left, the head
+     column on the art, a roll of past steps at the bottom, and a text log.
+   ====================================================================== */
+
+/* ---------- the test image: zones of different complexity, left to right ---------- */
+const W=280,H=96;
+const art=document.createElement('canvas');art.width=W;art.height=H;
+const ag=art.getContext('2d');const img=ag.createImageData(W,H),D=img.data;
+const lit=new Uint8Array(W*H),col=new Array(W*H);
+function px(x,y,h){if(x<0||y<0||x>=W||y>=H)return;const o=(y*W+x)*4;D[o]=parseInt(h.slice(1,3),16);D[o+1]=parseInt(h.slice(3,5),16);D[o+2]=parseInt(h.slice(5,7),16);D[o+3]=255;lit[y*W+x]=1;col[y*W+x]=h}
+const ZONES=[];function zone(x0,x1,name,c){ZONES.push({x0,x1,name,c})}
+let seed=11;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+zone(0,15,'empty (silence)','#000000');
+zone(16,31,'solid block','#e0564f');for(let x=16;x<32;x++)for(let y=24;y<72;y++)px(x,y,'#e0564f');
+zone(32,47,'horizontal lines','#f0a04b');for(const y of[18,40,62,84])for(let x=32;x<48;x++)px(x,y,'#f0a04b');
+zone(48,63,'vertical lines','#f4d35e');for(let y=8;y<88;y++)px(51,y,'#f4d35e');for(let y=30;y<62;y++)px(56,y,'#f4d35e');for(let y=44;y<52;y++)px(60,y,'#f4d35e');
+zone(64,95,'rising diagonal','#8bd17c');for(let x=64;x<96;x++)px(x,Math.round(84-(x-64)*2.2),'#8bd17c');
+zone(96,111,'checkerboard','#5ec8d8');for(let x=96;x<112;x++)for(let y=32;y<64;y++)if((x+y)%2===0)px(x,y,'#5ec8d8');
+zone(112,127,'sine wave','#6c8cff');for(let x=112;x<128;x++)px(x,Math.round(48-28*Math.sin((x-112)/16*Math.PI*2)),'#6c8cff');
+zone(128,143,'scattered dots','#b07cff');for(let k=0;k<40;k++)px(128+Math.floor(rnd()*16),6+Math.floor(rnd()*84),'#b07cff');
+zone(144,159,'maze','#e47ad6');{const m=['################','#....#.....#...#','#.##.#.###.#.#.#','#.#..#...#...#.#','#.#.####.#####.#','#.#......#.....#','#.######.#.###.#','#......#...#...#','######.#####.#.#','#......#.....#.#','#.####.#.###.#.#','#.#....#.#...#.#','#.#.####.#.###.#','#...#......#...#','################'];
+  m.forEach((r,j)=>[...r].forEach((c,i)=>{if(c==='#')for(let dy=0;dy<5;dy++)px(144+i,10+j*5+dy,'#e47ad6')}))}
+zone(160,175,'staircase','#ff9e7a');for(let k=0;k<8;k++)for(let x=160+k*2;x<162+k*2;x++)for(let y=78-k*8;y<84-k*8;y++)px(x,y,'#ff9e7a');
+zone(176,191,'stacked chord','#e8e6f0');for(const[a,b]of[[20,28],[44,52],[68,76]])for(let x=176;x<192;x++)for(let y=a;y<b;y++)px(x,y,'#e8e6f0');
+// color tests: the same rows in different colors, so only the tone color should change
+const hsl2hex=(h,s,l)=>{const k=n=>(n+h/30)%12,a=s*Math.min(l,1-l),f=n=>l-a*Math.max(-1,Math.min(k(n)-3,9-k(n),1));return'#'+[f(0),f(8),f(4)].map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('')};
+zone(192,215,'twelve hues, same chord','#ff4040');for(let k=0;k<12;k++){const c=hsl2hex(k*30,.85,.55);for(let x=192+k*2;x<194+k*2;x++)for(const r of[30,36,42,48])for(let y=r;y<r+3;y++)px(x,y,c)}
+zone(216,223,'gray to vivid red','#c04040');for(let k=0;k<4;k++){const c=hsl2hex(0,k/3,.5);for(let x=216+k*2;x<218+k*2;x++)for(const r of[30,36,42,48])for(let y=r;y<r+3;y++)px(x,y,c)}
+zone(232,247,'a color per row','#ffd060');for(let y=24;y<72;y++){const c=hsl2hex((y-24)*7.5,.8,.55);for(let x=232;x<248;x++)px(x,y,c)}
+zone(248,263,'random colors','#a0ff80');{const pal=['#e0564f','#f4d35e','#5ec8d8','#8bd17c','#b07cff','#ff9e7a'];for(let x=248;x<264;x++)for(let y=24;y<72;y++)px(x,y,pal[Math.floor(rnd()*pal.length)])}
+zone(264,279,'smooth gradient','#80c0ff');for(let x=264;x<280;x++)for(let y=24;y<72;y++)px(x,y,hsl2hex(180+(y-24)*3,.7,.3+(x-264)*.025));
+zone(224,231,'dark to bright red','#ff6060');for(let k=0;k<4;k++){const c=hsl2hex(0,.85,.15+k*.2);for(let x=224+k*2;x<226+k*2;x++)for(const r of[30,36,42,48])for(let y=r;y<r+3;y++)px(x,y,c)}
+ag.putImageData(img,0,0);
+const zoneAt=c=>ZONES.find(z=>c>=z.x0&&c<=z.x1);
+
+/* ---------- view: zoom and pan the art ---------- */
+const cv=$('view'),ctx=cv.getContext('2d'),rc=$('roll'),rctx=rc.getContext('2d');
+let dpr=1,VW=0,VH=0,RH=120,s=1,x=0,y=0,dirty=true;
+function layout(){
+  dpr=devicePixelRatio||1;VW=innerWidth;const bh=$('bar').offsetHeight;RH=Math.round(Math.min(150,innerHeight*.18));VH=innerHeight-bh-RH;
+  cv.width=Math.round(VW*dpr);cv.height=Math.round(VH*dpr);cv.style.width=VW+'px';cv.style.height=VH+'px';
+  rc.width=Math.round(VW*dpr);rc.height=Math.round(RH*dpr);rc.style.width=VW+'px';rc.style.height=RH+'px';rc.style.top=VH+'px';dirty=true;
+}
+const LBL=54;   // the note-name strip on the left
+const fitS=()=>Math.min((VW-LBL-20)/W,(VH-80)/H);
+function fit(){s=fitS();x=LBL+(VW-LBL-W*s)/2;y=40+(VH-40-H*s)/2;viewChanged()}
+function zoomAt(k,px_,py_){const ns=Math.max(fitS()*.5,Math.min(80,s*k));x=px_-(px_-x)*ns/s;y=py_-(py_-y)*ns/s;s=ns;viewChanged()}
+/* the art rows and columns on screen */
+function visible(){
+  const c0=Math.max(0,Math.floor((LBL-x)/s)),c1=Math.min(W-1,Math.ceil((VW-x)/s)-1);
+  const r0=Math.max(0,Math.floor((40-y)/s)),r1=Math.min(H-1,Math.ceil((VH-y)/s)-1);
+  return{c0,c1,r0,r1};
+}
+
+/* ---------- bands: visible rows -> pitches ---------- */
+const STEPS=[0,2,4,7,9],ROOT=48;   // C major pentatonic from C3; never clashes
+const NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+const mname=m=>{const n=Math.round(m),c=Math.round((m-n)*100);return NAMES[(n%12+12)%12]+(Math.floor(n/12)-1)+(c?(c>0?'+':'')+c+'¢':'')};
+let bands=[],bandKey='',scaleName='';
+const LOW=36,PENTA=25,CHROMA=60;   // C2; how many rows each scale can give their own note
+function makeBands(){
+  const v=visible(),R=v.r1-v.r0+1,maxb=+$('maxb').value;
+  if(R<=0||v.c1<v.c0){bands=[];return}
+  if($('pmap').value==='rows'){
+    // every visible row its own pitch, centered in the range, top = highest
+    bands=[];
+    if(R<=PENTA){const off=Math.floor((PENTA-R)/2);scaleName='five-note scale, one step per row';
+      for(let i=0;i<R;i++){const deg=off+(R-1-i);bands.push({r0:v.r0+i,r1:v.r0+i,midi:LOW+12*Math.floor(deg/5)+STEPS[deg%5]})}}
+    else if(R<=CHROMA){const off=Math.floor((CHROMA-R)/2);scaleName='semitones, one per row';
+      for(let i=0;i<R;i++)bands.push({r0:v.r0+i,r1:v.r0+i,midi:LOW+off+(R-1-i)})}
+    else{const st=CHROMA/(R-1);scaleName=`fractions of a semitone, ${Math.round(st*100)}¢ per row`;
+      for(let i=0;i<R;i++)bands.push({r0:v.r0+i,r1:v.r0+i,midi:LOW+(R-1-i)*st})}
+    return;
+  }
+  scaleName='five-note scale, rows merged into bands';
+  const nb=Math.min(R,maxb),off=Math.floor((Math.max(16,nb)-nb)/2);   // a few bands sit mid-range, not at the bottom
+  bands=[];for(let b=0;b<nb;b++){const a=v.r0+Math.floor(b*R/nb),e=v.r0+Math.floor((b+1)*R/nb)-1,deg=off+(nb-1-b);
+    bands.push({r0:a,r1:e,midi:ROOT+12*Math.floor(deg/5)+STEPS[deg%5]})}
+}
+
+/* ---------- audio: overtone voices, one per band ---------- */
+let ac=null,master=null;
+let notes=null,dry=null,revSend=null,dlySend=null,underBus=null,haloIn=null;
+function setupAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=4;
+  master=ac.createGain();master.gain.value=.5;master.connect(comp);comp.connect(ac.destination);
+  // the read head's notes, through a dry level that drops when the room takes over
+  notes=ac.createGain();dry=ac.createGain();notes.connect(dry);dry.connect(master);
+  /* ATMOSPHERE: a 2.6 s room and a soft echo, fed from the notes and the undertones */
+  const conv=ac.createConvolver(),len=Math.round(ac.sampleRate*2.6),ir=ac.createBuffer(2,len,ac.sampleRate);
+  for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.4)}
+  conv.buffer=ir;const wet=ac.createGain();wet.gain.value=.9;conv.connect(wet);wet.connect(master);
+  revSend=ac.createGain();revSend.gain.value=0;revSend.connect(conv);
+  const dl=ac.createDelay(1),fb=ac.createGain(),dwet=ac.createGain();dl.delayTime.value=.375;fb.gain.value=.32;dwet.gain.value=.5;
+  dl.connect(fb);fb.connect(dl);dl.connect(dwet);dwet.connect(master);dwet.connect(conv);
+  dlySend=ac.createGain();dlySend.gain.value=0;dlySend.connect(dl);
+  notes.connect(revSend);notes.connect(dlySend);
+  underBus=ac.createGain();underBus.gain.value=0;underBus.connect(master);underBus.connect(revSend);
+  // SHIMMER: a long, bright reverb that only the octave halos go into
+  const conv2=ac.createConvolver(),len2=Math.round(ac.sampleRate*4.5),ir2=ac.createBuffer(2,len2,ac.sampleRate);
+  for(let ch=0;ch<2;ch++){const d=ir2.getChannelData(ch);for(let i=0;i<len2;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len2,1.6)}
+  conv2.buffer=ir2;const hw=ac.createGain();hw.gain.value=.9;conv2.connect(hw);hw.connect(master);
+  haloIn=ac.createGain();haloIn.gain.value=0;haloIn.connect(conv2);
+  applyAtmo();
+}
+const atmo=()=>$('atmo').checked;
+/* undertone: a warm drone that steps root, fifth, octave, ninth as you zoom in */
+const LADDER=[0,7,12,14];let drone=null,droneStep=-1;
+function pad(midi,level,t,att){   // two slightly detuned sines and a soft octave, filtered warm
+  const f=hz(midi),g=ac.createGain(),lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=Math.min(2400,f*4);
+  const os=[[f,1,'sine'],[f*1.003,.8,'sine'],[f*2,.18,'triangle']].map(([fr,a,ty])=>{const o=ac.createOscillator(),og=ac.createGain();o.type=ty;o.frequency.value=fr;og.gain.value=a;o.connect(og);og.connect(lp);o.start(t);return o});
+  lp.connect(g);g.connect(underBus);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(level,t+att);
+  return{g,os,midi,end(t2){g.gain.cancelScheduledValues(t2);g.gain.setTargetAtTime(0,t2,.4);os.forEach(o=>o.stop(t2+3))}};
+}
+function updateDrone(){
+  if(!ac)return;const z=Math.log2(s/fitS()),k=Math.max(0,Math.min(3,Math.round(z*1.3)));
+  if(k===droneStep&&drone)return;droneStep=k;const t=ac.currentTime;
+  if(drone)drone.end(t);drone=pad(36+LADDER[k],.05,t,.8);   // crossfade to the new step
+}
+/* color hums: the two most common hues on screen each hold a soft pad note */
+const hums=new Map();let humInfo='';
+const humMidi=k=>48+12*Math.floor(k/5)+STEPS[k%5];   // each of the 12 hue families hums its own scale note, C3 and up
+function updateHums(){
+  if(!ac)return;const v=visible(),count=new Array(12).fill(0);let total=0;
+  for(let r=v.r0;r<=v.r1;r++)for(let c=v.c0;c<=v.c1;c++){const i=r*W+c;if(!lit[i])continue;const h=rgb2hsv(col[i]);total++;if(h.s>=.13)count[Math.round(h.h/30)%12]++}
+  const top=count.map((n,k)=>({k,share:total?n/total:0})).filter(e=>e.share>.08).sort((a,b)=>b.share-a.share).slice(0,2);
+  const t=ac.currentTime,want=new Map(top.map(e=>[e.k,e]));
+  for(const[k,h]of hums)if(!want.has(k)){h.end(t);hums.delete(k)}
+  for(const[k,e]of want){const lvl=Math.min(.045,.012+e.share*.07);
+    if(hums.has(k))hums.get(k).g.gain.setTargetAtTime(lvl,t,.5);else hums.set(k,pad(humMidi(k),lvl,t,1.4))}
+  humInfo=top.map(e=>`${mname(humMidi(e.k))} (${INSTR[e.k].name}, ${Math.round(e.share*100)}%)`).join(', ');
+}
+function applyAtmo(){
+  if(!ac)return;const t=ac.currentTime,on=atmo();
+  // with the room on, the reverb outweighs the direct sound, as in the original
+  revSend.gain.setTargetAtTime(on?(ambient()?.75:.35):0,t,.1);dry.gain.setTargetAtTime(on&&ambient()?.6:1,t,.1);
+  haloIn.gain.setTargetAtTime(on&&$('shim').checked?1:0,t,.2);dlySend.gain.setTargetAtTime(on?.16:0,t,.1);underBus.gain.setTargetAtTime(on&&playing?1:0,t,.3);   // undertones only while playing   // (the ambient voice gets more room)
+  if(on){updateDrone();updateHums()}
+}
+const hz=m=>440*2**((m-69)/12);
+/* ---------- color -> instrument ----------
+   Pitch stays with the row. Color picks the instrument. Every hue snaps to one of
+   twelve instruments, 30 degrees apart, so neighboring hues always sound clearly
+   different. They differ in overtones (some bell-like, not whole-number multiples),
+   in how fast they start, how long they ring, and whether they waver. Saturation
+   sets richness (gray = a pure tone) and brightness sets loudness and sparkle. */
+// p: [frequency ratio, strength]; a: attack s; d: decay s; s: sustain level (0 = rings out); vib: waver depth
+const INSTR=[
+  {name:'brass',          p:[[1,1],[2,.7],[3,.55],[4,.4],[5,.3],[6,.2]],a:.045,d:.3,s:.75,vib:0},
+  {name:'plucked string', p:[[1,1],[2,.6],[3,.45],[4,.3],[5,.22],[7,.12]],a:.002,d:.35,s:0,vib:0},
+  {name:'square buzz',    p:[[1,1],[3,.33],[5,.2],[7,.14],[9,.11]],a:.004,d:.12,s:.6,vib:0},
+  {name:'marimba',        p:[[1,1],[3.93,.35],[9.4,.08]],a:.002,d:.28,s:0,vib:0},
+  {name:'clarinet',       p:[[1,1],[3,.55],[5,.3],[7,.15]],a:.03,d:.2,s:.7,vib:0},
+  {name:'steel drum',     p:[[1,1],[1.99,.55],[2.97,.3],[4.1,.15]],a:.002,d:.5,s:0,vib:0},
+  {name:'glass bell',     p:[[1,1],[2.76,.4],[5.4,.22],[8.93,.1]],a:.001,d:1.2,s:0,vib:0},
+  {name:'electric piano', p:[[1,1],[2,.25],[3,.08],[7.08,.12]],a:.002,d:.7,s:.15,vib:0},
+  {name:'flute',          p:[[1,1],[2,.18],[3,.05]],a:.06,d:.2,s:.8,vib:.006},
+  {name:'bowed strings',  p:[[1,1],[2,.5],[3,.33],[4,.25],[5,.2]],a:.14,d:.3,s:.85,vib:.008},
+  {name:'chime',          p:[[1,1],[2.4,.5],[4.2,.3],[6.9,.15]],a:.001,d:.9,s:0,vib:0},
+  {name:'organ',          p:[[1,1],[2,.8],[3,.5],[4,.5],[6,.3],[8,.25]],a:.01,d:.05,s:1,vib:0},
+];
+/* the ambient set: the same twelve hue slots, all soft and airy. Distinct by overtones,
+   bell versus swell, shimmer and waver, but nothing starts with a hard key-strike.
+   ch: a detuned twin for a gentle chorus; trem: slow volume shimmer */
+const AMB=[
+  {name:'warm pad',        p:[[1,1],[2,.3],[3,.08]],a:.025,d:1,s:.8,vib:0,ch:1},
+  {name:'music-box bell',  p:[[1,1],[2,.2],[5.04,.12]],a:.008,d:2.4,s:0,vib:0},
+  {name:'shimmer',         p:[[1,1],[2,.22],[4,.2],[8,.06]],a:.02,d:1.2,s:.5,vib:0,trem:5.5},
+  {name:'kalimba',         p:[[1,1],[5.4,.16],[10.8,.04]],a:.006,d:1.3,s:0,vib:0},
+  {name:'breathy reed',    p:[[1,1],[3,.18],[5,.06]],a:.03,d:.8,s:.75,vib:0,trem:3.2},
+  {name:'glass harmonica', p:[[1,1],[2,.1],[3.01,.05]],a:.04,d:1,s:.9,vib:.004},
+  {name:'crystal bell',    p:[[1,1],[2.76,.25],[5.4,.1]],a:.005,d:3,s:0,vib:0},
+  {name:'soft e-piano',    p:[[1,1],[2,.15],[7.1,.05]],a:.012,d:2,s:.18,vib:0,ch:1},
+  {name:'flute pad',       p:[[1,1],[2,.1]],a:.03,d:1,s:.85,vib:.005},
+  {name:'string pad',      p:[[1,1],[2,.3],[3,.15],[4,.06]],a:.05,d:1,s:.9,vib:.006,ch:1},
+  {name:'chime',           p:[[1,1],[2.4,.3],[4.2,.15]],a:.005,d:3,s:0,vib:0},
+  {name:'choir',           p:[[1,1],[2,.4],[3,.25],[4,.12]],a:.05,d:1,s:.85,vib:.003,ch:1},
+];
+const ambient=()=>$('voice').value==='ambient';
+const PURE={name:'pure tone',p:[[1,1]],a:.005,d:.25,s:.6,vib:0};
+const PURE_AMB={name:'pure tone',p:[[1,1]],a:.02,d:1,s:.7,vib:0};
+function rgb2hsv(hex){const r=parseInt(hex.slice(1,3),16)/255,g=parseInt(hex.slice(3,5),16)/255,b=parseInt(hex.slice(5,7),16)/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;
+  let h=0;if(d){h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h=(h*60+360)%360}return{h,s:mx?d/mx:0,v:mx}}
+function instrumentFor(hex){if(!hex)return{I:null,c:null};const c=rgb2hsv(hex),A=ambient();return{I:c.s<.13?(A?PURE_AMB:PURE):(A?AMB:INSTR)[Math.round(c.h/30)%12],c}}
+const timbreName=hex=>{const{I}=instrumentFor(hex);return I?I.name:''};
+const voices=new Map();   // band index -> {g, oscs}
+function noteOn(b,t,vel,colors,heavy){
+  noteOff(b,t);
+  const f=hz(bands[b].midi),g=ac.createGain(),pluck=$('env').value==='pluck',amb=ambient();
+  // the band's colors, each with its share; without color, one plain tone
+  const mix=($('color').checked&&colors&&colors.length)?colors:[{c:null,w:1}];
+  const looks=mix.map(m=>{const r=instrumentFor(m.c);return{ins:r.I||(amb?PLAIN_AMB:PLAIN),c:r.c,w:m.w}});
+  // the main color sets how the note starts and rings
+  const ins=looks[0].ins;
+  const v=looks.reduce((a,L)=>a+(L.c?L.c.v:1)*L.w,0);
+  if(looks[0].c)vel*=.35+.65*v;
+  if(amb)vel*=.8;
+  // brightness = sparkle; the ambient voice uses a darker, softer filter.
+  // In a dense step, every note shares the step's one filter and stereo position instead.
+  let lp=g;
+  if(!heavy){lp=ac.createBiquadFilter();lp.type='lowpass';lp.Q.value=.5;lp.frequency.value=Math.min(16000,f*(amb?1.5+5*v:2+12*v));lp.connect(g)}
+  // Overtones from every color, scaled by share and saturation (gray = fundamental only).
+  // Whole-number overtones are combined into ONE waveform; only bell-like ones get their own oscillator,
+  // and those are skipped when a step strikes many notes at once.
+  const W=waveFor(looks,f,heavy),oscs=[];
+  const o=ac.createOscillator();o.setPeriodicWave(W.wave);o.frequency.value=f;o.connect(lp);o.start(t);oscs.push(o);
+  if(!heavy)W.extra.forEach(([r,amp])=>{const e=ac.createOscillator(),eg=ac.createGain();e.frequency.value=f*r;eg.gain.value=amp;e.connect(eg);eg.connect(lp);e.start(t);oscs.push(e)});
+  if(!heavy&&ins.ch){const c2=ac.createOscillator(),cg=ac.createGain();c2.setPeriodicWave(W.wave);c2.frequency.value=f*1.004;cg.gain.value=.6*looks[0].w;c2.connect(cg);cg.connect(lp);c2.start(t);oscs.push(c2)}
+  if(!heavy&&ins.trem){const l=ac.createOscillator(),lg=ac.createGain(),tg=ac.createGain();l.frequency.value=ins.trem;lg.gain.value=.25;tg.gain.value=.8;
+    lp.disconnect();lp.connect(tg);tg.connect(g);l.connect(lg);lg.connect(tg.gain);l.start(t);oscs.push(l)}
+  if(!heavy&&ins.vib){const l=ac.createOscillator(),lg=ac.createGain();l.frequency.value=5.2;lg.gain.value=f*ins.vib;l.connect(lg);oscs.forEach(q=>lg.connect(q.frequency));l.start(t);oscs.push(l)}
+  const peak=.16*vel*W.norm,sus=pluck?0:ins.s;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+ins.a);
+  g.gain.setTargetAtTime(peak*sus,t+ins.a,ins.d/3);
+  // stereo: the head's place across the screen
+  if(heavy)g.connect(stepBus());
+  else{const pn=ac.createStereoPanner?ac.createStereoPanner():null;
+    if(pn){pn.pan.value=atmo()?curPan:0;g.connect(pn);pn.connect(notes)}else g.connect(notes)}
+  voices.set(b,{g,oscs,pluck:pluck||!sus,t0:t,a:ins.a,d:ins.d,peak,sus});
+  // shimmer: quiet sines one and two octaves up, swelling slowly into the long reverb only
+  if(!heavy&&atmo()&&$('shim').checked&&voices.size<=16)[[2,.42],[4,.18]].forEach(([r,amp])=>{if(f*r>12000)return;
+    const so=ac.createOscillator(),hg=ac.createGain();so.frequency.value=f*r;so.connect(hg);hg.connect(haloIn);
+    hg.gain.setValueAtTime(0,t);hg.gain.linearRampToValueAtTime(peak*amp,t+.25);hg.gain.setTargetAtTime(0,t+.25,1.2);
+    so.start(t);so.stop(t+6)});
+  if(pluck||!sus)oscs.forEach(q=>q.stop(t+ins.a+ins.d*3+.2));
+}
+/* a dense step's shared filter and stereo position, made once per step */
+let busStep=null,busNode=null;
+function stepBus(){if(busStep===curStep&&busNode&&busNode.context===ac)return busNode;
+  const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=ambient()?2800:5000;lp.Q.value=.5;
+  const pn=ac.createStereoPanner?ac.createStereoPanner():null;if(pn){pn.pan.value=atmo()?curPan:0;lp.connect(pn);pn.connect(notes)}else lp.connect(notes);
+  busStep=curStep;busNode=lp;return lp}
+let curStep=0;
+/* one waveform for all of a note's whole-number overtones, cached by its makeup */
+const waveCaches=new WeakMap();   // waveforms belong to one audio context
+function waveFor(looks,f,heavy){
+  const key=looks.map(L=>L.ins.name+':'+Math.round(L.w*8)+':'+(L.c?Math.round(Math.min(1,L.c.s*1.15)*4):4)).join('|')+(heavy?'h':'');
+  if(!waveCaches.has(ac))waveCaches.set(ac,new Map());const waveCache=waveCaches.get(ac);
+  let W=waveCache.get(key);
+  if(!W){const N=13,re=new Float32Array(N),im=new Float32Array(N),extra=[];let e2=0;
+    looks.forEach(L=>{const sat=L.c?Math.min(1,L.c.s*1.15):1,w=Math.round(L.w*8)/8;
+      L.ins.p.forEach(([r,amp],k)=>{const a=(k?amp*sat:amp)*w;e2+=a*a;
+        if(Number.isInteger(r)&&r<N)im[r]+=a;else extra.push([r,a])})});
+    W={wave:ac.createPeriodicWave(re,im,{disableNormalization:true}),extra,norm:1/Math.sqrt(e2||1)};waveCache.set(key,W)}
+  return W;
+}
+const PLAIN_AMB={name:'plain',p:[[1,1],[2,.2],[5.04,.1]],a:.01,d:1.6,s:.25,vib:0};   // ambient, without color: the soft bell
+const PLAIN={name:'plain',p:[[1,1],[2,.42],[3,.2],[4,.1]],a:.006,d:.36,s:.38,vib:0};   // without color: one fixed tone for every pixel
+function noteOff(b,t){const v=voices.get(b);if(!v)return;voices.delete(b);
+  const tail=ambient()?.22:.04;   // ambient notes fade with a long tail instead of stopping
+  // Releasing cancels what's scheduled after t, and that can include a slow swell still
+  // fading in. So first pin the level the note has actually reached at t, then fade from there.
+  const u=t-v.t0,lvl=u<=0?0:u<v.a?v.peak*u/v.a:v.peak*v.sus+(v.peak-v.peak*v.sus)*Math.exp(-(u-v.a)/(v.d/3));
+  v.g.gain.cancelScheduledValues(t);
+  if(u>0&&u<v.a)v.g.gain.linearRampToValueAtTime(lvl,t);   // mid-swell: finish the fade-in early, at the level it reached
+  else v.g.gain.setValueAtTime(lvl,t);
+  v.g.gain.setTargetAtTime(0,t,tail);v.oscs.forEach(o=>{try{o.stop(t+tail*8)}catch(e){}})}
+function allOff(t){for(const b of[...voices.keys()])noteOff(b,t)}
+/* keep the total level even as more notes sound */
+function balance(t){const n=Math.max(1,voices.size);notes.gain.setTargetAtTime(1/Math.sqrt(n),t,.02)}
+let curPan=0;
+
+/* ---------- the read head ---------- */
+let head=-1,prev=[],playing=false,timer=0,nextT=0;
+const events=[];   // what the audio does, with its time, for the visuals
+const rollHist=[];  // past steps for the roll
+const stepDur=()=>1/(0.5*80**($('spd').value/1000));   // 0.5 to 40 columns per second
+function speedLabel(){$('spdv').textContent=(1/stepDur()).toFixed(1)+' col/s'}
+/* read one column: which bands are lit, and how */
+function readColumn(c){
+  return bands.map(B=>{let n=0,sig='';const cnt=new Map();
+    for(let r=B.r0;r<=B.r1;r++)if(lit[r*W+c]){n++;const h=col[r*W+c];sig+=r+h+',';cnt.set(h,(cnt.get(h)||0)+1)}
+    // the band's makeup: colors grouped by the instrument they play, top three with their shares
+    // (each group is voiced by its most common color)
+    const groups=new Map();
+    for(const[h,k]of cnt){const key=timbreName(h),G=groups.get(key);if(!G)groups.set(key,{c:h,best:k,w:k/n});else{G.w+=k/n;if(k>G.best){G.best=k;G.c=h}}}
+    const colors=[...groups.values()].sort((p,q)=>q.w-p.w).slice(0,3).map(G=>({c:G.c,w:G.w}));
+    return{on:n>0,fill:n/(B.r1-B.r0+1),sig,colors,color:colors.length?colors[0].c:null}});
+}
+function advance(){
+  const v=visible();if(v.c1<v.c0)return null;
+  head=head<v.c0||head>=v.c1?v.c0:head+1;   // loop across what's on screen, like a record turning
+  return head;
+}
+let strumDir=1;
+function stepAt(t){
+  if(!bands.length)return;
+  const c=advance();if(c===null)return;
+  {const v=visible();curPan=v.c1>v.c0?((c-v.c0)/(v.c1-v.c0))*1.6-.8:0}
+  const cur=readColumn(c),res=$('restrike').checked,mode=$('strum').value,nb=bands.length;
+  // strum: each new note sounds when the head reaches its row; one column goes down, the next up
+  const sd=mode==='chord'?0:Math.min(.6,stepDur()*.8);strumDir=-strumDir;
+  const when=b=>t+sd*(nb>1?(strumDir>0?b/(nb-1):1-b/(nb-1)):0);
+  const ev={t,c,sd,dir:strumDir,state:[],struck:[],held:[],released:[],times:[]};
+  const strikes=cur.map((B,b)=>{const P=prev[b];return B.on&&(mode==='strumall'||!P||!P.on||(res&&P.sig!==B.sig)||($('color').checked&&P.color!==B.color))});
+  // a dense step (many notes at once) uses lighter voices
+  const heavy=strikes.filter(Boolean).length>10;curStep++;
+  cur.forEach((B,b)=>{const P=prev[b];let k='';
+    if(strikes[b]){const tb=when(b);noteOn(b,tb,.55+.45*Math.sqrt(B.fill),B.colors,heavy);ev.struck.push(b);ev.times[b]=tb;k='s'}
+    else if(B.on){ev.held.push(b);k=voices.get(b)&&voices.get(b).pluck?'p':'h'}
+    else if(P&&P.on){noteOff(b,t);ev.released.push(b)}
+    ev.state[b]={k,color:B.color,colors:B.colors}});
+  prev=cur;balance(t);events.push(ev);
+}
+function schedule(){const ahead=Math.max(.1,stepDur()*1.2);
+  while(nextT<ac.currentTime+ahead){stepAt(nextT);nextT+=stepDur()}}
+async function setPlay(v){
+  if(v&&!ac)setupAudio();if(ac&&ac.state!=='running')await ac.resume();
+  playing=v;$('play').setAttribute('aria-pressed',v);$('play').textContent=v?'❚❚ Pause':'▶ Play';
+  clearInterval(timer);
+  applyAtmo();
+  if(v){nextT=ac.currentTime+.05;timer=setInterval(schedule,20);schedule()}
+  else allOff(ac.currentTime);
+}
+async function stepOnce(){
+  if(!ac)setupAudio();if(ac.state!=='running')await ac.resume();
+  if(playing)await setPlay(false);
+  const t=ac.currentTime+.02;stepAt(t);
+  // a single step rings for a beat, then lets go so it never drones
+  setTimeout(()=>{if(!playing){allOff(ac.currentTime);balance(ac.currentTime)}},Math.max(400,stepDur()*1000));
+}
+/* when the view changes, the score changes: rebuild the bands and start notes fresh */
+let settleT=0;
+function viewChanged(){dirty=true;
+  const v=visible();makeBands();const key=bands.map(B=>B.r0+'-'+B.r1).join('|');
+  if(key!==bandKey){bandKey=key;prev=[];if(ac)allOff(ac.currentTime)}
+  if(head<v.c0||head>v.c1)head=v.c0-1;
+  if(ac&&atmo()){updateDrone();clearTimeout(settleT);settleT=setTimeout(updateHums,300)}
+}
+
+/* ---------- drawing ---------- */
+const audioNow=()=>ac?ac.currentTime-(ac.outputLatency||0):0;
+let shown=null,lastLog='';   // the step currently sounding
+function draw(){
+  // which step the ears are hearing right now
+  let fresh=false;while(events.length&&events[0].t<=audioNow()){shown=events.shift();rollHist.push(shown);if(rollHist.length>400)rollHist.shift();fresh=true;rollAdd(shown)}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#0f0e13';ctx.fillRect(0,0,VW,VH);
+  ctx.imageSmoothingEnabled=false;
+  ctx.fillStyle='#17151e';ctx.fillRect(x,y,W*s,H*s);
+  ctx.drawImage(art,x,y,W*s,H*s);
+  // zone outlines along the top of the art
+  ctx.font='11px ui-monospace,monospace';ctx.textBaseline='bottom';
+  ZONES.forEach(z=>{const zx=x+z.x0*s,zw=(z.x1-z.x0+1)*s;if(zx+zw<LBL||zx>VW)return;ctx.fillStyle='rgba(255,255,255,.06)';ctx.fillRect(zx,y-6,zw-1,4)});
+  const v=visible();
+  // band dividers, faint, when bands are tall enough to see
+  if(bands.length){const bh=(bands[0].r1-bands[0].r0+1)*s;
+    if(bh>=7){ctx.fillStyle='rgba(255,255,255,.05)';bands.forEach(B=>ctx.fillRect(LBL,y+B.r0*s,VW-LBL,1))}}
+  // the read head: the column being heard, with its lit pixels brightened
+  if(shown&&shown.c>=v.c0&&shown.c<=v.c1){
+    const hx=x+shown.c*s,hw=Math.max(2,s),now=audioNow();
+    ctx.fillStyle='rgba(255,255,255,.09)';ctx.fillRect(hx,y+v.r0*s,hw,(v.r1-v.r0+1)*s);
+    // a band's pixels light once its note has sounded (during a strum, as the head reaches them)
+    bands.forEach((B,b)=>{const st=shown.state[b];if(!st||!st.k)return;if(st.k==='s'&&shown.times[b]>now)return;
+      for(let r=B.r0;r<=B.r1;r++)if(lit[r*W+shown.c]){ctx.fillStyle='#fff';ctx.globalAlpha=.75;ctx.fillRect(hx,y+r*s,hw,Math.max(1,s));ctx.globalAlpha=1}});
+    // the strum marker, travelling down or up the column
+    if(shown.sd&&now<shown.t+shown.sd){const f=Math.max(0,(now-shown.t)/shown.sd),fr=shown.dir>0?f:1-f,my=y+(v.r0+fr*(v.r1-v.r0+1))*s;
+      ctx.fillStyle='#ff6b5e';ctx.fillRect(hx-3,my-1,hw+6,2)}
+  }
+  // note names down the left, lit as they sound
+  ctx.fillStyle='#121118';ctx.fillRect(0,0,LBL,VH);
+  if(bands.length){const fs=Math.max(8,Math.min(12,(bands[0].r1-bands[0].r0+1)*s-2));ctx.font=fs+'px ui-monospace,monospace';ctx.textBaseline='middle';
+    bands.forEach((B,b)=>{const top=Math.max(40,y+B.r0*s),bot=Math.min(VH,y+(B.r1+1)*s);if(bot<=top)return;
+      const st=shown&&shown.state[b]&&shown.state[b].k;
+      ctx.fillStyle=st==='s'?'#ff6b5e':st==='h'?'#3b5f8f':st==='p'?'#3a3450':'#1b1a22';ctx.fillRect(2,top+.5,LBL-6,Math.max(1,bot-top-1));
+      if(bot-top>=fs){ctx.fillStyle=st?'#fff':'#77758a';ctx.fillText(mname(B.midi),7,(top+bot)/2)}})}
+  // the log, rewritten only when the step or the screen changes
+  const lk=(shown?shown.t:0)+'/'+bandKey+'/'+(drone?drone.midi:'')+humInfo+$('atmo').checked+$('shim').checked+$('color').checked;
+  if(lk!==lastLog){lastLog=lk;
+  if(shown){const z=zoneAt(shown.c),n=a=>a.map(b=>mname(bands[b]?bands[b].midi:0)).join(' ')||'–',
+      mixName=st=>st.colors&&st.colors.length>1?st.colors.map(m=>timbreName(m.c)+' '+Math.round(m.w*100)+'%').join(' + '):timbreName(st.color),
+      tones=[...new Set(shown.struck.map(b=>shown.state[b]&&mixName(shown.state[b])).filter(Boolean))].slice(0,4);
+    $('log').innerHTML=`<b>column ${shown.c}</b>${shown.sd?(shown.dir>0?' ↓':' ↑'):''} · ${z?z.name:''} · ${bands.length} ${bands.length&&bands[0].r1>bands[0].r0?'bands of '+(bands[0].r1-bands[0].r0+1)+' rows':'rows'} · ${scaleName}<br>`+
+      (atmo()&&drone?`<span class="r">undertone ${mname(drone.midi)}${humInfo?' · hums '+humInfo:''} · reverb, echo${$('shim').checked?', shimmer':''}, stereo</span><br>`:'')+`<span class="s">strike ${n(shown.struck)}${$('color').checked&&tones.length?' ('+tones.join(', ')+')':''}</span> · <span class="h">hold ${n(shown.held)}</span> · <span class="r">let go ${n(shown.released)}</span>`}
+  else $('log').innerHTML=`<b>Sweep lab</b> · Play, or Step to read one column at a time · pinch or scroll to zoom, drag to pan<br>${bands.length} ${$('pmap').value==='rows'?'rows':'bands'} on screen · ${scaleName}`;
+  }
+  drawRoll();
+  requestAnimationFrame(draw);
+}
+/* the roll: what the audio did, one column per step, newest at the right */
+/* the roll is kept on its own canvas: each new step scrolls it and draws one column */
+const rollCv=document.createElement('canvas'),rollG=rollCv.getContext('2d');let rollKey='',rollCw=4;
+function rollReset(){rollCv.width=rc.width;rollCv.height=rc.height;rollG.setTransform(1,0,0,1,0,0);rollG.clearRect(0,0,rollCv.width,rollCv.height);rollKey=bandKey+'/'+VW}
+function rollAdd(e){
+  if(rollKey!==bandKey+'/'+VW||rollCv.width!==rc.width)rollReset();
+  const nb=bands.length;if(!nb)return;rollCw=Math.max(3,Math.min(14,(VW-LBL)/60));
+  const px_=Math.round(rollCw*dpr),Wd=rollCv.width,Hd=rollCv.height,L=Math.round(LBL*dpr);
+  rollG.drawImage(rollCv,L+px_,0,Wd-L-px_,Hd,L,0,Wd-L-px_,Hd);rollG.clearRect(Wd-px_,0,px_,Hd);
+  const rh=(Hd-8*dpr)/nb;
+  e.state.forEach((st,b)=>{if(!st||!st.k)return;rollG.globalAlpha=st.k==='s'?1:.38;rollG.fillStyle=st.color||'#ff6b5e';rollG.fillRect(Wd-px_,4*dpr+b*rh,px_-1,Math.max(1,rh-1))});
+  rollG.globalAlpha=1;
+}
+function drawRoll(){
+  rctx.setTransform(1,0,0,1,0,0);rctx.fillStyle='#121118';rctx.fillRect(0,0,rc.width,rc.height);
+  if(rollKey===bandKey+'/'+VW)rctx.drawImage(rollCv,0,0);
+  rctx.setTransform(dpr,0,0,dpr,0,0);
+  rctx.fillStyle='#77758a';rctx.font='10px ui-monospace,monospace';rctx.textBaseline='top';rctx.fillText('heard',6,4);
+  rctx.fillStyle='#ddd';rctx.fillRect(6,20,8,8);rctx.fillStyle='#77758a';rctx.fillText('strike',18,19);
+  rctx.globalAlpha=.38;rctx.fillStyle='#ddd';rctx.fillRect(6,34,8,8);rctx.globalAlpha=1;rctx.fillStyle='#77758a';rctx.fillText('hold',18,33);
+}
+
+/* ---------- input: pan, pinch, wheel ---------- */
+const pts=new Map();let pinch=null;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2}}});
+cv.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;const p=pts.get(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pts.size===2&&pinch){const[a,b]=[...pts.values()],d=Math.hypot(a.x-b.x,a.y-b.y),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;x+=mx-pinch.mx;y+=my-pinch.my;zoomAt(d/pinch.d,mx,my);pinch={d,mx,my}}
+  else if(pts.size===1){x+=e.clientX-p.x;y+=e.clientY-p.y;viewChanged()}});
+const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();if(e.ctrlKey||!e.deltaX)zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?.01:.0018)),e.clientX,e.clientY);else{x-=e.deltaX;y-=e.deltaY;viewChanged()}},{passive:false});
+addEventListener('gesturestart',e=>e.preventDefault());
+
+/* ---------- controls ---------- */
+$('play').onclick=()=>setPlay(!playing);
+$('step').onclick=stepOnce;
+$('spd').oninput=speedLabel;
+$('maxb').onchange=viewChanged;
+$('pmap').onchange=()=>{$('maxbl').hidden=$('pmap').value!=='bands';bandKey='';viewChanged()};
+$('env').onchange=()=>{if(ac)allOff(ac.currentTime);prev=[]};
+$('color').onchange=()=>{if(ac)allOff(ac.currentTime);prev=[]};
+$('atmo').onchange=applyAtmo;
+$('shim').onchange=applyAtmo;
+$('strum').onchange=()=>{prev=[]};
+$('voice').onchange=()=>{if(ac){allOff(ac.currentTime);applyAtmo()}prev=[]};
+$('fit').onclick=fit;
+$('zin').onclick=()=>zoomAt(1.6,LBL+(VW-LBL)/2,VH/2);$('zout').onclick=()=>zoomAt(1/1.6,LBL+(VW-LBL)/2,VH/2);
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+  if(e.key===' '){e.preventDefault();stepOnce()}else if(e.key==='p'||e.key==='Enter')setPlay(!playing);else if(e.key==='0')fit()});
+addEventListener('resize',()=>{layout();fit()});
+
+layout();fit();speedLabel();requestAnimationFrame(draw);
+</script>
+</body>
+</html>

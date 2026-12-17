@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Layers playground</title>
+<style>
+:root{--bg:#0d0d10;--panel:rgba(22,22,27,.94);--line:rgba(255,255,255,.1);--text:#ecebf0;--dim:#9a98a6;--accent:#ff6b5e;--r:14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,select,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;border-radius:10px;padding:8px 10px}
+button:hover{background:rgba(255,255,255,.07)}
+button[aria-pressed="true"]{background:rgba(255,107,94,.18);color:#ffb3ab}
+#view{position:fixed;inset:0;touch-action:none;cursor:crosshair}
+/* toolbar */
+#bar{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:5px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);z-index:20;white-space:nowrap;max-width:calc(100vw - 16px);overflow-x:auto;scrollbar-width:none}
+#bar .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+#zl{min-width:54px;text-align:center;font-variant-numeric:tabular-nums;color:var(--dim)}
+/* panel */
+#panel{position:fixed;top:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));width:300px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);display:flex;flex-direction:column;z-index:15;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#panel[hidden]{display:none}
+.ph{padding:12px 12px 8px;border-bottom:1px solid var(--line)}
+.ph h2{margin:0 0 8px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);display:flex;justify-content:space-between;align-items:center}
+.seg{display:flex;background:rgba(255,255,255,.06);border-radius:10px;padding:2px}
+.seg button{flex:1;padding:6px 4px;font-size:13px}
+.step{display:flex;gap:4px;margin-top:8px;align-items:center}
+.step span{flex:1;text-align:center;color:var(--dim);font-size:12px}
+#rows{flex:1;overflow-y:auto;padding:6px}
+.row{display:grid;grid-template-columns:30px 44px 1fr;grid-template-rows:auto auto;column-gap:8px;align-items:center;padding:7px;border-radius:10px;cursor:pointer;user-select:none;-webkit-user-select:none}
+.row:hover{background:rgba(255,255,255,.04)}
+.row.sel{background:rgba(255,107,94,.12);box-shadow:inset 0 0 0 1px rgba(255,107,94,.45)}
+.row.off .thumb,.row.off .nm{opacity:.38}
+.eye{grid-row:1/3;padding:4px;width:30px;height:30px;font-size:15px}
+.thumb{grid-row:1/3;width:44px;height:28px;image-rendering:pixelated;border-radius:4px;background:repeating-conic-gradient(#2a2a31 0 25%,#1d1d22 0 50%) 0 0/8px 8px}
+.nm{font-weight:600;display:flex;justify-content:space-between;gap:6px}
+.nm small{color:var(--dim);font-weight:400;font-variant-numeric:tabular-nums}
+.op{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:11px}
+.op input{flex:1;accent-color:var(--accent);height:16px}
+.sect{padding:10px 12px;border-top:1px solid var(--line)}
+.sect h3{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.sect label{display:flex;align-items:center;gap:8px;font-size:13px;margin:6px 0}
+.sect label input[type=range]{flex:1;accent-color:var(--accent)}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+.btns button{background:rgba(255,255,255,.06);font-size:13px}
+.hint{color:var(--dim);font-size:12px;margin:6px 0 0}
+/* inspector */
+#insp{position:fixed;left:12px;top:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;min-width:200px;z-index:14;font-size:13px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#insp[hidden]{display:none}
+#insp .top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+#sw{width:22px;height:22px;border-radius:6px;border:1px solid rgba(255,255,255,.25)}
+#insp table{border-collapse:collapse}#insp td{padding:2px 10px 2px 0}#insp td:first-child{color:var(--dim);font-size:11px;letter-spacing:.05em}
+#insp .lay{color:#ffb3ab;font-weight:600}
+#insp .note{color:var(--dim);font-size:11px;margin-top:6px}
+/* exploded */
+#stack{position:fixed;inset:0;background:var(--bg);z-index:10;perspective:1600px;overflow:hidden;touch-action:none;cursor:grab}
+#stack[hidden]{display:none}
+#stage{position:absolute;left:50%;top:46%;transform-style:preserve-3d}
+.plane{position:absolute;transform-style:preserve-3d;background:rgba(255,255,255,.035);outline:1px solid rgba(255,255,255,.18);transition:transform .35s ease,opacity .2s}
+.plane canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+.plane.sel{outline:2px solid var(--accent)}
+.plane.dim{opacity:.16}
+.plane .tag{position:absolute;left:0;top:0;transform:translate(-100%,0) translateX(-10px);background:rgba(22,22,27,.9);border:1px solid var(--line);padding:3px 8px;border-radius:8px;font-size:12px;white-space:nowrap;cursor:pointer}
+.plane.sel .tag{border-color:var(--accent);color:#ffb3ab}
+#xbar{position:fixed;top:12px;left:50%;transform:translateX(-50%);white-space:nowrap;z-index:12;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 12px;display:flex;gap:10px;align-items:center;font-size:13px}
+#xbar[hidden]{display:none}
+#xbar input{accent-color:var(--accent);width:120px}
+/* modal */
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:30;display:flex;align-items:center;justify-content:center;padding:16px}
+#modal[hidden]{display:none}
+#modal .card{background:#16161b;border:1px solid var(--line);border-radius:var(--r);max-width:640px;width:100%;max-height:86vh;overflow:auto;padding:16px 18px}
+#modal h2{margin:0 0 4px;font-size:17px}
+#modal p{color:var(--dim);margin:4px 0 12px}
+#modal h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:16px 0 6px}
+#modal pre{background:#0d0d10;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto;margin:0}
+#toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:8px 14px;border-radius:12px;z-index:25;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none}
+@media (max-width:720px){
+  #panel{top:auto;left:8px;right:8px;width:auto;bottom:calc(70px + env(safe-area-inset-bottom));max-height:48vh}
+  #insp{left:8px;top:8px;min-width:0}
+  #zout,#zin,#bar .sep:first-of-type{display:none}
+  #bar button{padding:8px 8px}
+  #xbar span{display:none}
+}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="stack" hidden><div id="stage"></div></div>
+<div id="xbar" hidden>Exploded view <label>Gap <input type="range" id="gap" min="10" max="160" value="70"></label><span style="color:var(--dim)">drag to turn · pinch to zoom · tap a layer</span></div>
+
+<div id="insp" hidden>
+  <div class="top"><div id="sw"></div><div><div class="lay" id="ilay"></div><div id="ixy" style="color:var(--dim);font-size:12px"></div></div></div>
+  <table><tr><td>HEX</td><td id="ihex"></td></tr><tr><td>RGB</td><td id="irgb"></td></tr></table>
+  <div class="note" id="inote">Tap a pixel to pin it and jump to its layer</div>
+</div>
+
+<aside id="panel">
+  <div class="ph">
+    <h2>Layers <span id="lcount" style="letter-spacing:0;text-transform:none"></span></h2>
+    <div class="seg" role="group" aria-label="Show">
+      <button data-mode="all" aria-pressed="true" title="Show the layers that are switched on">All</button>
+      <button data-mode="solo" title="Show only the selected layer">Solo</button>
+      <button data-mode="build" title="Show the selected layer and everything under it">Build up</button>
+    </div>
+    <div class="step"><button id="down" title="Previous layer ( [ )">◀</button><span id="stepl"></span><button id="up" title="Next layer ( ] )">▶</button></div>
+  </div>
+  <div id="rows"></div>
+  <div class="sect" id="psect" hidden>
+    <h3>Parallax</h3>
+    <label>Strength <input type="range" id="pstr" min="0" max="100" value="45"></label>
+    <div class="btns"><button id="pfocus">Focus on selected</button><button id="ptilt">Use tilt</button></div>
+    <p class="hint" id="pinfo"></p>
+    <p class="hint" id="pinfo2" hidden style="color:#ffb3ab"></p>
+  </div>
+  <div class="sect">
+    <div class="btns">
+      <button id="load">Load layers…</button><button id="build">Build preview</button><button id="demo">Demo scene</button>
+    </div>
+    <input type="file" id="file" accept="image/png,image/gif,image/webp,image/jpeg" multiple hidden>
+    <p class="hint">Load several PNGs, named in order (01-sky.png, 02-hills.png…). A PSD would be split into layers by the build.</p>
+  </div>
+</aside>
+
+<nav id="bar">
+  <button id="zout" aria-label="Zoom out">−</button><span id="zl">100%</span><button id="zin" aria-label="Zoom in">+</button>
+  <span class="sep"></span>
+  <button id="fit">Fit</button><button id="one">1:1</button>
+  <span class="sep"></span>
+  <button id="blayers" aria-pressed="true">Layers</button>
+  <button id="bexplode" aria-pressed="false">Explode</button>
+  <button id="bparallax" aria-pressed="false">Parallax</button>
+</nav>
+
+<div id="modal" hidden><div class="card" id="mcard"></div></div>
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+/* ======================================================================
+   LAYERS PLAYGROUND
+   A layered piece is a stack of same-size images, bottom to top. Each layer
+   has a name, on/off, opacity, and a depth (0 = farthest, 1 = nearest) that
+   parallax uses. Layers may carry a margin of extra art around the canvas so
+   parallax never shows an empty edge.
+   ====================================================================== */
+let W=256,H=160,layers=[],sel=0,mode='all',piece={id:'sunset-town',title:'Sunset town',album:'demo'};
+
+/* ---------- demo scene: six layers drawn as pixel art ---------- */
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hexv=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+const BAYER=[[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]];
+const bayer=(x,y)=>(BAYER[((y%4)+4)%4][((x%4)+4)%4]+.5)/16;
+function demoScene(){
+  W=256;H=160;const M=24,R=rng(7),ph=[...Array(8)].map(()=>R()*6.28);
+  const mk=()=>{const c=document.createElement('canvas');c.width=W+2*M;c.height=H+2*M;const g=c.getContext('2d'),id=g.createImageData(c.width,c.height);
+    return{set(x,y,h){x=Math.round(x)+M;y=Math.round(y)+M;if(x<0||y<0||x>=c.width||y>=c.height)return;const o=(y*c.width+x)*4,v=hexv(h);id.data[o]=v[0];id.data[o+1]=v[1];id.data[o+2]=v[2];id.data[o+3]=255},done(){g.putImageData(id,0,0);return c}}};
+  const X0=-M,X1=W+M,Y0=-M,Y1=H+M;
+  // sky: dithered sunset bands, stars, striped sun
+  const sky=mk(),SK=['#1b1d3a','#2f2f63','#55488f','#8d5a9e','#d06f8c','#f29e7d','#f7c08a'];
+  for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++){const p=Math.max(0,Math.min(1,(y+M)/(H*.78+M)))*(SK.length-1),i=Math.min(SK.length-2,Math.floor(p));sky.set(x,y,(p-i)>bayer(x,y)?SK[i+1]:SK[i])}
+  for(let k=0;k<70;k++){const x=X0+R()*(W+2*M),y=Y0+R()*(M+42);sky.set(x,y,R()<.25?'#ffffff':'#a9a6d6')}
+  const sx=184,sy=84,sr=17;
+  for(let y=sy-sr;y<=sy+sr;y++)for(let x=sx-sr;x<=sx+sr;x++){const d=Math.hypot(x-sx,y-sy);if(d>sr)continue;const cut=y>sy-2&&((y-sy+2)%5)<Math.min(3,1+(y-sy)/6);if(cut)continue;sky.set(x,y,y<sy-6?'#fff1b8':y<sy+4?'#ffd88a':'#ffb27a')}
+  // clouds
+  const cl=mk();
+  [[30,30,1],[96,18,1.3],[150,44,.9],[222,26,1.1],[272,40,.8],[-10,50,.9]].forEach(([cx,cy,sc])=>{
+    const blobs=[[0,0,8],[9,2,6],[-9,3,5],[4,-4,6],[15,4,4]].map(([a,b,r])=>[cx+a*sc,cy+b*sc,r*sc]);
+    for(let y=cy-14;y<cy+10;y++)for(let x=cx-22;x<cx+28;x++){
+      if(!blobs.some(([a,b,r])=>Math.hypot(x-a,(y-b)*1.6)<r))continue;
+      const below=!blobs.some(([a,b,r])=>Math.hypot(x-a,(y+2-b)*1.6)<r),above=!blobs.some(([a,b,r])=>Math.hypot(x-a,(y-1-b)*1.6)<r);
+      cl.set(x,y,below?'#b77a9e':above?'#ffe0d0':'#f4b9bd')}});
+  // far mountains
+  const mt=mk(),ridge=x=>66+13*Math.sin(x*.031+ph[0])+7*Math.sin(x*.074+ph[1])+3*Math.sin(x*.19+ph[2]);
+  for(let x=X0;x<X1;x++){const r=Math.round(ridge(x)),slope=ridge(x+1)-ridge(x);
+    for(let y=r;y<Y1;y++){let c='#4a3d6e';if(y<r+3&&slope<0)c='#6c5b96';if(r<60&&y<r+2)c='#d9cff0';if(y>r+18)c=(y-r-18)/14>bayer(x,y)?'#5c4f86':c;mt.set(x,y,c)}}
+  // hills
+  const hl=mk(),hill=x=>104+6*Math.sin(x*.045+ph[3])+3*Math.sin(x*.11+ph[4]);
+  for(let x=X0;x<X1;x++){const h=Math.round(hill(x));for(let y=h;y<Y1;y++){const d=y-h;hl.set(x,y,d<2?'#5d9a66':d<6?(bayer(x,y)<(6-d)/5?'#3f7656':'#2d5b4c'):'#2d5b4c')}}
+  // town
+  const tw=mk();
+  [[62,9],[78,8],[93,11],[112,7],[126,10],[143,8],[206,9],[222,11],[240,8]].forEach(([x0,w],k)=>{
+    let by=0;for(let x=x0;x<x0+w;x++)by=Math.max(by,Math.round(hill(x)));by+=1;
+    const h=5+(k*7%4),top=by-h,rh=Math.ceil((w+2)/2);
+    for(let y=top;y<by;y++)for(let x=x0;x<x0+w;x++)tw.set(x,y,x===x0+w-1?'#c4ae86':'#e6d3a8');
+    for(let r=0;r<rh;r++){const half=Math.round((w+2)/2*(r+1)/rh),c=x0+(w-1)/2;for(let x=Math.ceil(c-half);x<=Math.floor(c+half);x++)tw.set(x,top-rh+r,x<c-half+1.5?'#d9644f':'#b8423e')}
+    const wy=top+2;[x0+2,x0+w-3].forEach((wx,j)=>{tw.set(wx,wy,(k+j)%3?'#ffd86b':'#6b4f4f')});
+    const dx=x0+Math.floor(w/2);tw.set(dx,by-1,'#6b3e2e');tw.set(dx,by-2,'#6b3e2e')});
+  // foreground: ground, grass, a tree, a fence
+  const fg=mk(),gl=x=>H-15+2*Math.sin(x*.09+ph[5]);
+  for(let x=X0;x<X1;x++){const g=Math.round(gl(x));for(let y=g;y<Y1;y++)fg.set(x,y,y===g?'#2f4b3c':'#18231f');
+    if(R()<.4){fg.set(x,g-1,'#2f4b3c');if(R()<.4)fg.set(x,g-2,'#456b4f')}}
+  for(let p=58;p<=206;p+=12){const g=Math.round(gl(p));for(let y=g-7;y<g;y++)fg.set(p,y,'#4a3a2e');fg.set(p,g-8,'#6a5442')}
+  for(let x=56;x<=208;x++){const g=Math.round(gl(x));fg.set(x,g-5,'#3a2e25')}
+  const tg=Math.round(gl(24));for(let y=tg-28;y<tg;y++)for(let x=21;x<26;x++)fg.set(x,y,x===21?'#5a4234':'#3a2a22');
+  const crowns=[[24,tg-36,12],[13,tg-30,9],[35,tg-30,9],[24,tg-46,8]];
+  for(let y=tg-58;y<tg-18;y++)for(let x=0;x<50;x++){const C=crowns.find(([a,b,r])=>Math.hypot(x-a,y-b)<r);if(!C)continue;
+    const [a,b,r]=C,hi=(x-a)+(y-b)<-r*.45,sh=(x-a)+(y-b)>r*.55;fg.set(x,y,hi?(bayer(x,y)<.6?'#3b6a4c':'#2a503f'):sh?'#14281f':'#1f3d33')}
+  const L=[['Sky','01-sky.png',0,sky],['Clouds','02-clouds.png',.12,cl],['Mountains','03-mountains.png',.3,mt],['Hills','04-hills.png',.55,hl],['Town','05-town.png',.6,tw],['Foreground','06-foreground.png',1,fg]];
+  layers=L.map(([name,file,depth,m])=>makeLayer(name,file,m.done(),M,depth));
+  piece={id:'sunset-town',title:'Sunset town',album:'demo'};focal=.55;sel=layers.length-1;
+}
+function makeLayer(name,file,c,m,depth){
+  const cw=c.width,ch=c.height,data=c.getContext('2d').getImageData(0,0,cw,ch).data;
+  const core=document.createElement('canvas');core.width=W;core.height=H;core.getContext('2d').drawImage(c,-m,-m);
+  return{name,file,c,m,cw,ch,data,core,visible:true,opacity:1,depth};
+}
+
+/* ---------- which layers show ---------- */
+const shows=i=>mode==='solo'?i===sel:mode==='build'?i<=sel:layers[i].visible;
+
+/* ---------- viewer ---------- */
+const cv=$('view'),ctx=cv.getContext('2d');
+let dpr=1,VW=0,VH=0,s=1,x=0,y=0,dirty=true,pin=null,hover=null;
+const wide=()=>innerWidth>720;
+function area(){const pr=!$('panel').hidden&&wide()?324:0,pb=!$('panel').hidden&&!wide()?Math.min(innerHeight*.48,420)+70:80;return{w:VW-pr,h:VH-pb-12,top:12}}
+function fitS(){const a=area();return Math.max(.1,Math.min(a.w/W,a.h/H)*.94)}
+function fit(){const a=area();s=fitS();x=(a.w-W*s)/2;y=a.top+(a.h-H*s)/2;dirty=true}
+function resize(){dpr=devicePixelRatio||1;VW=innerWidth;VH=innerHeight;cv.width=Math.round(VW*dpr);cv.height=Math.round(VH*dpr);cv.style.width=VW+'px';cv.style.height=VH+'px';dirty=true}
+function zoomAt(k,px,py){const ns=Math.max(fitS()*.5,Math.min(80,s*k));x=px-(px-x)*ns/s;y=py-(py-y)*ns/s;s=ns;dirty=true}
+
+/* ---------- parallax: each layer shifts by its depth. Shifts snap to whole DEVICE pixels
+   (not art pixels), so layers glide smoothly yet never blur between pixels. ---------- */
+let parallax=false,focal=.55,strength=.45,tilt=null;
+function offs(i){
+  if(!parallax)return[0,0];
+  const L=layers[i],a=area(),cx=(a.w/2-x)/s,cy=(a.top+a.h/2-y)/s,d=L.depth-focal;
+  let ox=-(cx-W/2)*strength*d,oy=-(cy-H/2)*strength*.5*d;
+  if(tilt){ox+=tilt.sx*14*d;oy+=tilt.sy*8*d}
+  const lim=Math.max(L.m,6);   // stay inside the layer's margin
+  const q=s*dpr,snap=v=>Math.round(Math.max(-lim,Math.min(lim,v))*q)/q;
+  return[snap(ox),snap(oy)];
+}
+
+function draw(){
+  dirty=false;
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#0d0d10';ctx.fillRect(0,0,VW,VH);
+  ctx.imageSmoothingEnabled=false;
+  const X=Math.round(x*dpr)/dpr,Y=Math.round(y*dpr)/dpr;
+  // checker under the art so transparency reads
+  ctx.save();ctx.beginPath();ctx.rect(X,Y,W*s,H*s);ctx.clip();
+  ctx.fillStyle='#1b1b21';ctx.fillRect(X,Y,W*s,H*s);
+  layers.forEach((L,i)=>{if(!shows(i)||L.opacity<=0)return;const[ox,oy]=offs(i);ctx.globalAlpha=L.opacity;ctx.drawImage(L.c,X+(ox-L.m)*s,Y+(oy-L.m)*s,L.cw*s,L.ch*s)});
+  ctx.globalAlpha=1;
+  // pinned pixel
+  if(pin&&layers[pin.i]&&shows(pin.i)){const[ox,oy]=offs(pin.i);ctx.strokeStyle='#fff';ctx.lineWidth=Math.max(1,Math.min(3,s/8));ctx.strokeRect(X+(pin.ax+ox)*s,Y+(pin.ay+oy)*s,s,s);ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.strokeRect(X+(pin.ax+ox)*s-1,Y+(pin.ay+oy)*s-1,s+2,s+2)}
+  ctx.restore();
+  ctx.strokeStyle='rgba(255,255,255,.08)';ctx.lineWidth=1;ctx.strokeRect(X-.5,Y-.5,W*s+1,H*s+1);
+  if($('stack').hidden)$('zl').textContent=(s>=10?Math.round(s):s.toFixed(s<2?2:1))+'×';   // the exploded view shows its own zoom
+}
+// (the draw loop starts at the end of the script)
+
+/* ---------- inspector: topmost visible pixel, and which layer it's on ---------- */
+function pick(px,py){
+  if(px<x||py<y||px>=x+W*s||py>=y+H*s)return null;
+  for(let i=layers.length-1;i>=0;i--){
+    if(!shows(i)||layers[i].opacity<=0)continue;const L=layers[i],[ox,oy]=offs(i);
+    const ax=Math.floor((px-x)/s-ox),ay=Math.floor((py-y)/s-oy),lx=ax+L.m,ly=ay+L.m;
+    if(lx<0||ly<0||lx>=L.cw||ly>=L.ch)continue;
+    const o=(ly*L.cw+lx)*4;if(L.data[o+3]===0)continue;
+    return{i,ax,ay,rgb:[L.data[o],L.data[o+1],L.data[o+2]]};
+  }
+  return null;
+}
+const hex=v=>'#'+v.map(n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
+function showInsp(p,pinned){
+  const el=$('insp');if(!p||!$('stack').hidden){el.hidden=true;return}
+  el.hidden=false;$('sw').style.background=hex(p.rgb);$('ilay').textContent=layers[p.i].name;
+  $('ixy').textContent=`x ${p.ax}, y ${p.ay}`+(parallax&&(Math.abs(offs(p.i)[0])>=.5||Math.abs(offs(p.i)[1])>=.5)?` (shifted ${offs(p.i).map(Math.round).join(', ')})`:'');
+  $('ihex').textContent=hex(p.rgb);$('irgb').textContent=p.rgb.join(', ');
+  $('inote').textContent=pinned?'Pinned · tap empty space to unpin':'Tap a pixel to pin it and jump to its layer';
+}
+
+/* ---------- momentum: a flick keeps gliding and eases to a stop ---------- */
+const TAU=325;   // ms; how long a glide takes to fade
+let glide=null;  // {vx,vy,apply(dx,dy),t}
+function tracker(){const s=[];return{add(a,b){const n=performance.now();s.push([n,a,b]);while(s.length>2&&n-s[0][0]>100)s.shift()},
+  vel(){if(s.length<2)return[0,0];const a=s[0],b=s[s.length-1],dt=b[0]-a[0];if(dt<8||performance.now()-b[0]>60)return[0,0];return[(b[1]-a[1])/dt,(b[2]-a[2])/dt]},clear(){s.length=0}}}
+function startGlide(v,apply,min){if(Math.hypot(v[0],v[1])<min)return;glide={vx:v[0],vy:v[1],apply,min:min/4,t:performance.now()}}
+function stepGlide(){if(!glide)return;const n=performance.now(),dt=Math.min(40,n-glide.t);glide.t=n;
+  glide.apply(glide.vx*dt,glide.vy*dt);const k=Math.exp(-dt/TAU);glide.vx*=k;glide.vy*=k;
+  if(Math.hypot(glide.vx,glide.vy)<glide.min)glide=null}
+const panT=tracker(),turnT=tracker();
+
+/* ---------- pointer: pan, pinch, wheel, tap ---------- */
+const pts=new Map();let gest=null,moved=false;
+cv.addEventListener('pointerdown',e=>{glide=null;panT.clear();cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=false;
+  if(pts.size===2){const[a,b]=[...pts.values()];gest={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2}}else gest=null;
+  start={x:e.clientX,y:e.clientY}});
+let start=null;
+cv.addEventListener('pointermove',e=>{
+  if(!pts.has(e.pointerId)){if(e.pointerType==='mouse'&&!pin){hover=pick(e.clientX,e.clientY);showInsp(hover,false)}return}
+  const prev=pts.get(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(start&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>5)moved=true;
+  if(pts.size===2&&gest){const[a,b]=[...pts.values()],d=Math.hypot(a.x-b.x,a.y-b.y),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+    x+=mx-gest.mx;y+=my-gest.my;zoomAt(d/gest.d,mx,my);gest={d,mx,my};moved=true}
+  else if(pts.size===1){x+=e.clientX-prev.x;y+=e.clientY-prev.y;panT.add(x,y);dirty=true}
+});
+function up(e){
+  if(!pts.has(e.pointerId))return;pts.delete(e.pointerId);
+  if(pts.size<2){if(gest)panT.clear();gest=null}
+  if(moved&&pts.size===0)startGlide(panT.vel(),(dx,dy)=>{x+=dx;y+=dy;dirty=true},.05);   // pan (and parallax) keep gliding
+  if(!moved&&pts.size===0){const p=pick(e.clientX,e.clientY);
+    if(p){pin=p;select(p.i,false);showInsp(p,true);toast(`${layers[p.i].name} layer`)}else{pin=null;showInsp(null)}dirty=true}
+}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'&&!pin)showInsp(null)});
+cv.addEventListener('wheel',e=>{e.preventDefault();   // pinch or plain wheel zooms; two-finger trackpad scroll pans
+  if(e.ctrlKey||!e.deltaX){zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?.01:.0018)),e.clientX,e.clientY)}else{x-=e.deltaX;y-=e.deltaY;dirty=true}},{passive:false});
+// Safari trackpad pinch
+let gs=1;addEventListener('gesturestart',e=>{e.preventDefault();gs=1});addEventListener('gesturechange',e=>{e.preventDefault();zoomAt(e.scale/gs,e.clientX,e.clientY);gs=e.scale});
+
+/* ---------- panel ---------- */
+function buildRows(){
+  const R=$('rows');R.innerHTML='';
+  for(let i=layers.length-1;i>=0;i--){const L=layers[i];
+    const row=document.createElement('div');row.className='row';row.dataset.i=i;
+    row.innerHTML=`<button class="eye" aria-label="Show or hide ${L.name}"></button><canvas class="thumb" width="${W}" height="${H}"></canvas><div class="nm"><span>${L.name}</span><small>depth ${L.depth.toFixed(2)}</small></div><div class="op"><input type="range" min="0" max="100" value="${Math.round(L.opacity*100)}" aria-label="${L.name} opacity"><span>${Math.round(L.opacity*100)}%</span></div>`;
+    row.querySelector('.thumb').getContext('2d').drawImage(L.core,0,0);
+    row.querySelector('.eye').onclick=ev=>{ev.stopPropagation();L.visible=!L.visible;if(mode!=='all')setMode('all');refresh()};
+    const op=row.querySelector('.op input');op.oninput=()=>{L.opacity=op.value/100;op.nextElementSibling.textContent=op.value+'%';dirty=true;if(!$('stack').hidden)buildStack()};
+    op.onclick=ev=>ev.stopPropagation();op.onpointerdown=ev=>ev.stopPropagation();
+    // tap selects; double-tap solos
+    let last=0;row.onclick=()=>{const now=Date.now();if(now-last<320)setMode(mode==='solo'?'all':'solo');last=now;select(i,true)};
+    R.appendChild(row)}
+  $('lcount').textContent=layers.length+' layers';
+  refresh();
+}
+function refresh(){
+  document.querySelectorAll('.row').forEach(r=>{const i=+r.dataset.i;r.classList.toggle('sel',i===sel);r.classList.toggle('off',!shows(i));r.querySelector('.eye').textContent=layers[i].visible?'👁':'·'});
+  $('stepl').textContent=`${sel+1} of ${layers.length} · ${layers[sel].name}`;
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+  $('pinfo').textContent=`Focus plane: ${nearestName(focal)} (depth ${focal.toFixed(2)}). Nearer layers slide more as you pan.`;
+  dirty=true;if(!$('stack').hidden)buildStack();
+}
+const nearestName=d=>layers.reduce((a,L)=>Math.abs(L.depth-d)<Math.abs(a.depth-d)?L:a,layers[0]).name;
+function select(i,scroll){sel=Math.max(0,Math.min(layers.length-1,i));refresh();if(scroll){const r=document.querySelector(`.row[data-i="${sel}"]`);r&&r.scrollIntoView({block:'nearest'})}}
+function setMode(m){mode=m;refresh()}
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+$('up').onclick=()=>select(sel+1,true);$('down').onclick=()=>select(sel-1,true);
+
+/* ---------- exploded view ----------
+   One finger turns the stack; pinch, the wheel or −/+ zoom it, and two fingers move it.
+   Zoom enlarges the planes themselves (not a scaled picture of them), so pixels stay crisp. */
+let rx=58,rz=-32,xz=1,xpx=0,xpy=0;   // turn, zoom, and pan of the stack
+function stackBase(){const A=area();return{x:A.w/2,y:A.top+A.h/2,pw:Math.min(A.w*.62,(A.h*.62)*W/H)}}
+function buildStack(){
+  const st=$('stage');st.innerHTML='';
+  layers.forEach((L,i)=>{const p=document.createElement('div');p.className='plane'+(i===sel?' sel':'')+(shows(i)?'':' dim');
+    if(shows(i))p.style.opacity=L.opacity;
+    const c=document.createElement('canvas');c.width=W;c.height=H;c.getContext('2d').drawImage(L.core,0,0);p.appendChild(c);
+    const t=document.createElement('div');t.className='tag';t.textContent=L.name;p.appendChild(t);
+    p.dataset.i=i;st.appendChild(p)});
+  layoutStack();
+}
+function layoutStack(){   // sizes and places the planes for the current zoom and pan; cheap enough for every pinch frame
+  const st=$('stage'),B=stackBase(),pw=B.pw*xz,ph=pw*H/W,gap=+$('gap').value*Math.min(1,B.pw/520)*xz,n=layers.length;
+  st.style.left=B.x+xpx+'px';st.style.top=B.y+xpy+'px';$('xbar').style.left=B.x+'px';
+  st.style.transform=`rotateX(${rx}deg) rotateZ(${rz}deg)`;
+  [...st.children].forEach((p,i)=>{p.style.width=pw+'px';p.style.height=ph+'px';p.style.left=-pw/2+'px';p.style.top=-ph/2+'px';
+    p.style.transform=`translateZ(${(i-(n-1)/2)*gap}px)`});
+  $('zl').textContent=(xz>=10?Math.round(xz):xz.toFixed(xz<2?2:1))+'×';
+}
+function turnStage(){$('stage').style.transform=`rotateX(${rx}deg) rotateZ(${rz}deg)`}
+/* zoom by k about a screen point: the point under it stays put */
+function zoomStack(k,mx,my){const B=stackBase(),nz=Math.max(.3,Math.min(8,xz*k));k=nz/xz;
+  const cx=B.x+xpx,cy=B.y+xpy;xpx=mx+(cx-mx)*k-B.x;xpy=my+(cy-my)*k-B.y;xz=nz;layoutStack()}
+function fitStack(){xz=1;xpx=xpy=0;layoutStack()}
+const xp=new Map();let sdrag=null,spinch=null,lastXT=null;
+$('stack').addEventListener('pointerdown',e=>{glide=null;turnT.clear();$('stack').setPointerCapture(e.pointerId);xp.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(xp.size===2){const[a,b]=[...xp.values()];spinch={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2};if(sdrag)sdrag.moved=true}
+  else sdrag={x:e.clientX,y:e.clientY,rx,rz,moved:false,t:e.target}});
+$('stack').addEventListener('pointermove',e=>{if(!xp.has(e.pointerId))return;xp.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(xp.size>=2&&spinch){const[a,b]=[...xp.values()],d=Math.hypot(a.x-b.x,a.y-b.y),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+    xpx+=mx-spinch.mx;xpy+=my-spinch.my;zoomStack(d/spinch.d,mx,my);spinch={d,mx,my};return}
+  if(!sdrag)return;const dx=e.clientX-sdrag.x,dy=e.clientY-sdrag.y;if(Math.hypot(dx,dy)>5)sdrag.moved=true;if(!sdrag.moved)return;
+  rz=sdrag.rz-dx*.3;rx=Math.max(0,Math.min(80,sdrag.rx-dy*.25));turnT.add(rz,rx);turnStage()});
+function sup(e){if(!xp.has(e.pointerId))return;xp.delete(e.pointerId);
+  if(spinch){if(xp.size<2)spinch=null;   // after a pinch, a lifted finger doesn't turn or flick the stack
+    if(xp.size===1){const[q]=[...xp.values()];sdrag={x:q.x,y:q.y,rx,rz,moved:true,t:null};turnT.clear()}else sdrag=null;return}
+  if(xp.size)return;
+  if(sdrag&&sdrag.moved)startGlide(turnT.vel(),(dz,dx)=>{rz+=dz;rx=Math.max(0,Math.min(80,rx+dx));turnStage()},.01);   // the stack keeps turning
+  if(sdrag&&!sdrag.moved&&sdrag.t){
+    // double tap zooms in (shift: out); a single tap selects the layer
+    const n=performance.now();if(lastXT&&n-lastXT.t<320&&Math.hypot(e.clientX-lastXT.x,e.clientY-lastXT.y)<30){lastXT=null;zoomStack(e.shiftKey?1/1.6:1.6,e.clientX,e.clientY)}
+    else{lastXT={t:n,x:e.clientX,y:e.clientY};const p=sdrag.t.closest&&sdrag.t.closest('.plane');if(p)select(+p.dataset.i,true)}}
+  sdrag=null}
+$('stack').addEventListener('pointerup',sup);$('stack').addEventListener('pointercancel',sup);
+// wheel or trackpad: pinch and plain wheel zoom, two-finger scroll moves the stack
+$('stack').addEventListener('wheel',e=>{e.preventDefault();
+  if(e.ctrlKey||!e.deltaX)zoomStack(Math.exp(-e.deltaY*(e.ctrlKey?.01:.0018)),e.clientX,e.clientY);else{xpx-=e.deltaX;xpy-=e.deltaY;layoutStack()}},{passive:false});
+$('gap').oninput=layoutStack;
+function setExplode(v){$('stack').hidden=!v;$('xbar').hidden=!v;$('bexplode').setAttribute('aria-pressed',v);if(v){showInsp(null);buildStack()}else dirty=true}
+
+/* ---------- toolbar ---------- */
+// in the exploded view, the zoom buttons zoom the stack
+const exploded=()=>!$('stack').hidden;
+$('zin').onclick=()=>{const a=area();exploded()?zoomStack(1.5,a.w/2,a.top+a.h/2):zoomAt(1.5,a.w/2,a.top+a.h/2)};$('zout').onclick=()=>{const a=area();exploded()?zoomStack(1/1.5,a.w/2,a.top+a.h/2):zoomAt(1/1.5,a.w/2,a.top+a.h/2)};
+$('fit').onclick=()=>exploded()?fitStack():fit();
+$('one').onclick=()=>{const a=area();zoomAt(Math.max(1,Math.round(fitS()))/s,a.w/2,a.top+a.h/2)};   // nearest whole-pixel scale
+$('blayers').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('blayers').setAttribute('aria-pressed',!p.hidden);fit();if(!$('stack').hidden)buildStack()};
+$('bexplode').onclick=()=>setExplode($('stack').hidden);
+function setParallax(v){parallax=v;$('bparallax').setAttribute('aria-pressed',v);$('psect').hidden=!v;if(!v){tilt=null;$('ptilt').setAttribute('aria-pressed',false)}dirty=true;if(v)toast('Parallax on: pan or tilt to see depth')}
+$('bparallax').onclick=()=>setParallax(!parallax);
+$('pstr').oninput=()=>{strength=$('pstr').value/100;dirty=true};
+$('pfocus').onclick=()=>{focal=layers[sel].depth;refresh();toast(`Focus plane: ${layers[sel].name}`)};
+$('ptilt').onclick=async()=>{
+  if(tilt){tilt=null;$('ptilt').setAttribute('aria-pressed',false);dirty=true;return}
+  let why='';
+  if(!window.DeviceOrientationEvent)why='This browser has no motion sensors.';
+  else if(DeviceOrientationEvent.requestPermission){try{const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted')why='Motion access was declined.'}catch(e){why='Motion access can’t be requested inside this frame.'}}
+  if(why){tiltHelp(why);return}
+  tilt={x:0,y:0,sx:0,sy:0,base:null,got:false};$('ptilt').setAttribute('aria-pressed',true);$('pinfo2').hidden=true;toast('Tilt your device');
+  // if no readings arrive, the sensors are blocked here (embedded frames in the Claude app usually are)
+  setTimeout(()=>{if(tilt&&!tilt.got){tilt=null;$('ptilt').setAttribute('aria-pressed',false);tiltHelp('No motion readings are reaching this page.')}},1500);
+};
+const embedded=(()=>{try{return window.top!==window.self}catch(e){return true}})();
+function tiltHelp(why){const el=$('pinfo2');el.hidden=false;
+  el.innerHTML=why+(embedded?' Tilt usually only works when the playground is open on its own page. <button id="popen" style="background:rgba(255,255,255,.08);margin-top:6px">Open on its own page</button>':' Check that motion access is allowed for this site in Settings.');
+  const b=$('popen');if(b)b.onclick=()=>window.open(location.href,'_blank');}
+addEventListener('deviceorientation',e=>{if(!tilt||e.gamma==null)return;tilt.got=true;if(!tilt.base)tilt.base={g:e.gamma,b:e.beta};
+  tilt.x=Math.max(-1,Math.min(1,(e.gamma-tilt.base.g)/25));tilt.y=Math.max(-1,Math.min(1,(e.beta-tilt.base.b)/25));dirty=true});
+
+/* ---------- load your own layers ---------- */
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  const files=[...$('file').files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));if(!files.length)return;
+  const bmps=await Promise.all(files.map(f=>createImageBitmap(f)));
+  W=Math.max(...bmps.map(b=>b.width));H=Math.max(...bmps.map(b=>b.height));
+  const nice=n=>n.replace(/\.[^.]+$/,'').replace(/^[\d\s._-]+/,'').replace(/[-_]+/g,' ').replace(/^./,c=>c.toUpperCase())||'Layer';
+  layers=bmps.map((b,i)=>{const c=document.createElement('canvas');c.width=W;c.height=H;c.getContext('2d').drawImage(b,0,0);
+    return makeLayer(nice(files[i].name),files[i].name,c,0,files.length>1?i/(files.length-1):0)});
+  piece={id:'my-piece',title:'My piece',album:'my-album'};focal=layers.length>2?layers[Math.floor(layers.length/2)].depth:0;sel=layers.length-1;pin=null;mode='all';
+  buildRows();fit();toast(`Loaded ${layers.length} layers, ${W}×${H}`);$('file').value='';
+};
+$('demo').onclick=()=>{demoScene();pin=null;mode='all';buildRows();fit()};
+
+/* ---------- build preview: what the backend would store and emit ---------- */
+$('build').onclick=()=>{
+  const base=`art/${piece.album}/${piece.id}/`,pad=Math.max(...layers.map(L=>L.file.length));
+  const txt=['# Layers, bottom to top: file | name | on/off | opacity | depth',...layers.map(L=>`${L.file.padEnd(pad)} | ${L.name} | ${L.visible?'on':'off'} | ${Math.round(L.opacity*100)}% | ${L.depth.toFixed(2)}`)].join('\n');
+  const tree=[base,...layers.map(L=>'  '+L.file),'  layers.txt      (optional: names, on/off, opacity, depth)','  caption.txt      (optional, as today)'].join('\n');
+  const json=JSON.stringify({id:piece.id,title:piece.title,file:base+'composite.png',width:W,height:H,layers:layers.map(L=>({file:base+L.file,name:L.name,visible:L.visible,opacity:+L.opacity.toFixed(2),depth:+L.depth.toFixed(2)}))},null,2);
+  $('mcard').innerHTML=`<h2>Build preview</h2><p>How this piece would live in the repo and what the build would hand the site. Everything here comes from the current panel settings.</p>
+  <h3>In the repo</h3><pre>${tree}</pre>
+  <h3>layers.txt</h3><pre>${txt}</pre>
+  <h3>What the build does</h3><p style="color:var(--text)">Checks that every layer shares one canvas, cleans each to 1× and converts CMYK to RGB, writes <b>composite.png</b> (the flattened image used for shelves, thumbnails and anywhere layers aren't needed), and lists the layers in gallery.json. A dropped-in .psd would be split into these files automatically.</p>
+  <h3>gallery.json entry</h3><pre>${json.replace(/</g,'&lt;')}</pre>
+  <div style="text-align:right;margin-top:14px"><button id="mclose" style="background:rgba(255,255,255,.08)">Close</button></div>`;
+  $('modal').hidden=false;$('mclose').onclick=()=>$('modal').hidden=true;
+};
+$('modal').onclick=e=>{if(e.target===$('modal'))$('modal').hidden=true};
+
+/* ---------- keys ---------- */
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;
+  const k=e.key;if(k===']')select(sel+1,true);else if(k==='[')select(sel-1,true);
+  else if(k==='e')setExplode($('stack').hidden);else if(k==='p')setParallax(!parallax);
+  else if(k==='v'){layers[sel].visible=!layers[sel].visible;refresh()}
+  else if(k==='s')setMode(mode==='solo'?'all':'solo');else if(k==='b')setMode(mode==='build'?'all':'build');
+  else if(k==='0')exploded()?fitStack():fit();else if((k==='+'||k==='=')&&exploded()){const a=area();zoomStack(1.5,a.w/2,a.top+a.h/2)}else if(k==='-'&&exploded()){const a=area();zoomStack(1/1.5,a.w/2,a.top+a.h/2)}else if(k==='Escape'){$('modal').hidden=true;setExplode(false)}});
+
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>t.style.opacity=0,1600)}
+addEventListener('resize',()=>{resize();fit();if(!$('stack').hidden)layoutStack()});
+
+demoScene();resize();buildRows();fit();
+(function loop(){
+  stepGlide();
+  if(tilt){const k=.12,nx=tilt.sx+(tilt.x-tilt.sx)*k,ny=tilt.sy+(tilt.y-tilt.sy)*k;   // smooth out sensor jitter
+    if(Math.abs(nx-tilt.sx)+Math.abs(ny-tilt.sy)>1e-4){tilt.sx=nx;tilt.sy=ny;dirty=true}}
+  if(dirty)draw();requestAnimationFrame(loop)})();
+</script>
+</body>
+</html>
